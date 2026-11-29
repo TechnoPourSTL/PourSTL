@@ -39,15 +39,22 @@ enum ProEntitlementDecision {
 }
 
 /// A subscription renewal status reduced to the fields that can extend access.
-/// The verification flags keep unverified payloads visible but unusable.
+/// A payload is present only when StoreKit verified it, so unverified status
+/// data is never read.
 struct ProRenewalStatusSnapshot: Equatable, Sendable {
+    struct VerifiedTransaction: Equatable, Sendable {
+        var originalID: UInt64
+        var productID: String
+    }
+
+    struct VerifiedRenewal: Equatable, Sendable {
+        var originalTransactionID: UInt64
+        var gracePeriodExpirationDate: Date?
+    }
+
     var isInGracePeriod: Bool
-    var transactionIsVerified: Bool
-    var transactionOriginalID: UInt64
-    var transactionProductID: String
-    var renewalIsVerified: Bool
-    var renewalOriginalTransactionID: UInt64
-    var gracePeriodExpirationDate: Date?
+    var transaction: VerifiedTransaction? = nil
+    var renewal: VerifiedRenewal? = nil
 }
 
 /// Apple keeps a subscription in its billing grace period in current entitlements
@@ -62,12 +69,12 @@ enum ProGracePeriod {
     ) -> Date? {
         statuses.compactMap { status -> Date? in
             guard status.isInGracePeriod,
-                  status.transactionIsVerified,
-                  status.renewalIsVerified,
-                  status.transactionOriginalID == originalTransactionID,
-                  status.renewalOriginalTransactionID == originalTransactionID,
-                  status.transactionProductID == productID else { return nil }
-            return status.gracePeriodExpirationDate
+                  let transaction = status.transaction,
+                  let renewal = status.renewal,
+                  transaction.originalID == originalTransactionID,
+                  renewal.originalTransactionID == originalTransactionID,
+                  transaction.productID == productID else { return nil }
+            return renewal.gracePeriodExpirationDate
         }.max()
     }
 }

@@ -326,17 +326,17 @@ final class ProEntitlementStore {
     }
 
     static func renewalStatusSnapshot(_ status: Product.SubscriptionInfo.Status) -> ProRenewalStatusSnapshot {
-        let transaction = status.transaction.unsafePayloadValue
-        let renewal = status.renewalInfo.unsafePayloadValue
-        return ProRenewalStatusSnapshot(
-            isInGracePeriod: status.state == .inGracePeriod,
-            transactionIsVerified: verifiedTransaction(status.transaction) != nil,
-            transactionOriginalID: transaction.originalID,
-            transactionProductID: transaction.productID,
-            renewalIsVerified: verifiedTransaction(status.renewalInfo) != nil,
-            renewalOriginalTransactionID: renewal.originalTransactionID,
-            gracePeriodExpirationDate: renewal.gracePeriodExpirationDate
-        )
+        var snapshot = ProRenewalStatusSnapshot(isInGracePeriod: status.state == .inGracePeriod)
+        if let transaction = verifiedTransaction(status.transaction) {
+            snapshot.transaction = .init(originalID: transaction.originalID, productID: transaction.productID)
+        }
+        if let renewal = verifiedTransaction(status.renewalInfo) {
+            snapshot.renewal = .init(
+                originalTransactionID: renewal.originalTransactionID,
+                gracePeriodExpirationDate: renewal.gracePeriodExpirationDate
+            )
+        }
+        return snapshot
     }
 
     fileprivate static func snapshot(_ transaction: Transaction) -> ProTransactionSnapshot {
