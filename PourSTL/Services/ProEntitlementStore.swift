@@ -251,11 +251,17 @@ final class ProEntitlementStore {
     /// query must never overwrite a purchase or revocation received meanwhile.
     func applyVerifiedTransaction(_ transaction: ProTransactionSnapshot) {
         guard ProProductID.all.contains(transaction.productID) else { return }
+        var transaction = transaction
         if let current = entitlementSnapshots.first(where: {
             $0.productID == transaction.productID && $0.transactionID != nil && $0.transactionID == transaction.transactionID
         }) {
             if current.revocationDate != nil, transaction.revocationDate == nil { return }
             if current.isUpgraded, !transaction.isUpgraded { return }
+            // A transaction update carries no renewal status. Keep the verified
+            // grace period until the next entitlement refresh re-reads it.
+            if transaction.gracePeriodExpirationDate == nil {
+                transaction.gracePeriodExpirationDate = current.gracePeriodExpirationDate
+            }
         }
         if let newer = entitlementSnapshots.first(where: {
             $0.productID == transaction.productID && Self.isNewer($0, than: transaction)
@@ -285,7 +291,7 @@ final class ProEntitlementStore {
         let currentDate = now()
         guard let expiration = entitlementSnapshots.compactMap({ transaction -> Date? in
             guard ProEntitlementDecision.isActive(transaction, knownProductIDs: ProProductID.all, now: currentDate) else { return nil }
-            return transaction.expirationDate
+            return ProEntitlementDecision.accessEndDate(transaction)
         }).min() else {
             expirationTask = nil
             return
@@ -304,9 +310,33 @@ final class ProEntitlementStore {
         var snapshots: [ProTransactionSnapshot] = []
         for await result in Transaction.currentEntitlements {
             guard let transaction = verifiedTransaction(result) else { continue }
-            snapshots.append(snapshot(transaction))
+            var current = snapshot(transaction)
+            if transaction.productType == .autoRenewable,
+               let expirationDate = transaction.expirationDate, expirationDate <= Date(),
+               let status = await transaction.subscriptionStatus {
+                current.gracePeriodExpirationDate = ProGracePeriod.expirationDate(
+                    originalTransactionID: transaction.originalID,
+                    productID: transaction.productID,
+                    statuses: [renewalStatusSnapshot(status)]
+                )
+            }
+            snapshots.append(current)
         }
         return snapshots
+    }
+
+    static func renewalStatusSnapshot(_ status: Product.SubscriptionInfo.Status) -> ProRenewalStatusSnapshot {
+        let transaction = status.transaction.unsafePayloadValue
+        let renewal = status.renewalInfo.unsafePayloadValue
+        return ProRenewalStatusSnapshot(
+            isInGracePeriod: status.state == .inGracePeriod,
+            transactionIsVerified: verifiedTransaction(status.transaction) != nil,
+            transactionOriginalID: transaction.originalID,
+            transactionProductID: transaction.productID,
+            renewalIsVerified: verifiedTransaction(status.renewalInfo) != nil,
+            renewalOriginalTransactionID: renewal.originalTransactionID,
+            gracePeriodExpirationDate: renewal.gracePeriodExpirationDate
+        )
     }
 
     fileprivate static func snapshot(_ transaction: Transaction) -> ProTransactionSnapshot {

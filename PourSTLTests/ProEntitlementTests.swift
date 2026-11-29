@@ -84,6 +84,96 @@ final class ProEntitlementLogicTests: XCTestCase {
         XCTAssertFalse(ProEntitlementDecision.isActive(snapshot, knownProductIDs: ProProductID.all, now: Date()))
     }
 
+    func testActiveGracePeriodKeepsAccessAfterExpiration() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let snapshot = ProTransactionSnapshot(
+            productID: ProProductID.monthly,
+            revocationDate: nil,
+            expirationDate: now.addingTimeInterval(-3_600),
+            gracePeriodExpirationDate: now.addingTimeInterval(3_600)
+        )
+        XCTAssertTrue(ProEntitlementDecision.isActive(snapshot, knownProductIDs: ProProductID.all, now: now))
+        XCTAssertEqual(ProEntitlementDecision.accessEndDate(snapshot), now.addingTimeInterval(3_600))
+    }
+
+    func testGracePeriodEndAndEarlierGraceDateDoNotKeepAccess() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var snapshot = ProTransactionSnapshot(
+            productID: ProProductID.monthly,
+            revocationDate: nil,
+            expirationDate: now.addingTimeInterval(-3_600),
+            gracePeriodExpirationDate: now
+        )
+        XCTAssertFalse(ProEntitlementDecision.isActive(snapshot, knownProductIDs: ProProductID.all, now: now))
+        snapshot.expirationDate = now
+        snapshot.gracePeriodExpirationDate = now.addingTimeInterval(-60)
+        XCTAssertEqual(ProEntitlementDecision.accessEndDate(snapshot), now)
+        XCTAssertFalse(ProEntitlementDecision.isActive(snapshot, knownProductIDs: ProProductID.all, now: now))
+    }
+
+    func testGracePeriodCannotOverrideRefundUpgradeOrUnknownProduct() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let inGrace = ProTransactionSnapshot(
+            productID: ProProductID.monthly,
+            revocationDate: nil,
+            expirationDate: now.addingTimeInterval(-3_600),
+            gracePeriodExpirationDate: now.addingTimeInterval(3_600)
+        )
+        var refunded = inGrace
+        refunded.revocationDate = now
+        var upgraded = inGrace
+        upgraded.isUpgraded = true
+        var unknown = inGrace
+        unknown.productID = "bar.pourstl.app.pro.lifetime"
+        for snapshot in [refunded, upgraded, unknown] {
+            XCTAssertFalse(ProEntitlementDecision.isActive(snapshot, knownProductIDs: ProProductID.all, now: now))
+        }
+    }
+
+    func testGracePeriodRequiresVerifiedMatchingStatus() {
+        let grace = Date(timeIntervalSince1970: 1_700_003_600)
+        let valid = ProRenewalStatusSnapshot(
+            isInGracePeriod: true,
+            transactionIsVerified: true,
+            transactionOriginalID: 7,
+            transactionProductID: ProProductID.monthly,
+            renewalIsVerified: true,
+            renewalOriginalTransactionID: 7,
+            gracePeriodExpirationDate: grace
+        )
+        func resolve(_ status: ProRenewalStatusSnapshot) -> Date? {
+            ProGracePeriod.expirationDate(originalTransactionID: 7, productID: ProProductID.monthly, statuses: [status])
+        }
+        XCTAssertEqual(resolve(valid), grace)
+
+        var rejected: [String: ProRenewalStatusSnapshot] = [:]
+        var status = valid
+        status.isInGracePeriod = false
+        rejected["billing retry or subscribed state"] = status
+        status = valid
+        status.transactionIsVerified = false
+        rejected["unverified transaction"] = status
+        status = valid
+        status.renewalIsVerified = false
+        rejected["unverified renewal info"] = status
+        status = valid
+        status.transactionOriginalID = 8
+        rejected["status for another subscription"] = status
+        status = valid
+        status.renewalOriginalTransactionID = 8
+        rejected["renewal info for another subscription"] = status
+        status = valid
+        status.transactionProductID = ProProductID.yearly
+        rejected["status for another product"] = status
+        status = valid
+        status.gracePeriodExpirationDate = nil
+        rejected["no grace period date"] = status
+        for (reason, status) in rejected {
+            XCTAssertNil(resolve(status), reason)
+        }
+        XCTAssertNil(ProGracePeriod.expirationDate(originalTransactionID: 7, productID: ProProductID.monthly, statuses: []))
+    }
+
     func testMissingExpirationStaysActiveUntilRevoked() {
         let snapshot = ProTransactionSnapshot(
             productID: ProProductID.yearly,
@@ -525,6 +615,68 @@ final class ProEntitlementStoreTests: XCTestCase {
         )
     }
 
+    /// Uses the StoreKit test session's billing grace period when this Xcode
+    /// exposes it. The switches are reached through Objective-C so an SDK
+    /// without them skips with the available selectors instead of not compiling.
+    func testStoreKitBillingGracePeriodKeepsPro() async throws {
+        let testSession = session! as AnyObject
+        let selectors = Self.sessionSelectors(matching: ["illing", "race", "ssue", "enew"])
+        print("SKTestSession billing selectors: \(selectors)")
+        let billingIssueSetter = selectors.first {
+            $0.hasPrefix("set") && ($0.contains("BillingIssue") || $0.contains("BillingRetry")) && $0.hasSuffix(":")
+        }
+        guard selectors.contains("setBillingGracePeriodIsEnabled:"), let billingIssueSetter else {
+            throw XCTSkip("SKTestSession has no billing grace period and billing issue switches. Selectors: \(selectors)")
+        }
+        let billingIssueKey = Self.key(forSetter: billingIssueSetter)
+        testSession.setValue(true, forKey: "billingGracePeriodIsEnabled")
+        testSession.setValue(true, forKey: billingIssueKey)
+        defer {
+            testSession.setValue(false, forKey: billingIssueKey)
+            testSession.setValue(false, forKey: "billingGracePeriodIsEnabled")
+        }
+
+        _ = try await session.buyProduct(identifier: ProProductID.monthly)
+        let unlocked = try await waitUntil { [store = self.store!] in
+            await store.refreshEntitlements()
+            return store.isPro
+        }
+        XCTAssertTrue(unlocked)
+        try session.forceRenewalOfSubscription(productIdentifier: ProProductID.monthly)
+
+        var observed = "no status"
+        let reachedGrace = try await waitUntil {
+            guard case .verified(let transaction)? = await Transaction.latest(for: ProProductID.monthly),
+                  let status = await transaction.subscriptionStatus else { return false }
+            let renewal = ProEntitlementStore.renewalStatusSnapshot(status)
+            observed = "state \(status.state.rawValue), expires \(String(describing: transaction.expirationDate)), grace \(String(describing: renewal.gracePeriodExpirationDate)), renewal verified \(renewal.renewalIsVerified)"
+            return status.state == .inGracePeriod
+        }
+        print("StoreKit billing grace simulation: \(observed)")
+        guard reachedGrace else {
+            throw XCTSkip("The StoreKit test session did not enter a billing grace period after a failed renewal. Last status: \(observed)")
+        }
+        let stillPro = try await waitUntil { [store = self.store!] in
+            await store.refreshEntitlements()
+            return store.isPro
+        }
+        XCTAssertTrue(stillPro, "A verified billing grace period must keep PourSTL Pro. \(observed)")
+    }
+
+    private static func sessionSelectors(matching fragments: [String]) -> [String] {
+        var count: UInt32 = 0
+        guard let methods = class_copyMethodList(SKTestSession.self, &count) else { return [] }
+        defer { free(methods) }
+        return (0..<Int(count)).map { NSStringFromSelector(method_getName(methods[$0])) }
+            .filter { name in fragments.contains { name.contains($0) } }
+            .sorted()
+    }
+
+    private static func key(forSetter setter: String) -> String {
+        let name = setter.dropFirst("set".count).dropLast()
+        return name.prefix(1).lowercased() + name.dropFirst()
+    }
+
     func testRestoreFindsExternalPurchase() async throws {
         let store = self.store!
         _ = try await session.buyProduct(identifier: ProProductID.yearly)
@@ -744,6 +896,48 @@ final class ProPurchaseStateTests: XCTestCase {
         XCTAssertTrue(store.activeProductIDs.isEmpty)
         await store.refreshEntitlements()
         XCTAssertEqual(store.purchaseStatus, .idle)
+    }
+
+    func testVerifiedGracePeriodKeepsProUntilGraceEnds() async {
+        var currentDate = date
+        var inGrace = transaction()
+        inGrace.expirationDate = date.addingTimeInterval(-60)
+        inGrace.gracePeriodExpirationDate = date.addingTimeInterval(3_600)
+        let store = ProEntitlementStore(now: { currentDate }, loadEntitlements: { [inGrace] })
+        defer { store.stop() }
+        await store.refreshEntitlements()
+        XCTAssertTrue(store.isPro)
+        XCTAssertEqual(store.activeProductIDs, [ProProductID.monthly])
+        currentDate = date.addingTimeInterval(3_600)
+        XCTAssertFalse(store.isPro)
+    }
+
+    func testExpiredSubscriptionWithoutVerifiedGraceIsNotPro() async {
+        var expired = transaction()
+        expired.expirationDate = date.addingTimeInterval(-60)
+        let store = ProEntitlementStore(now: { self.date }, loadEntitlements: { [expired] })
+        defer { store.stop() }
+        await store.refreshEntitlements()
+        XCTAssertFalse(store.isPro)
+    }
+
+    func testTransactionUpdateKeepsVerifiedGraceButNotAfterRefund() async {
+        var inGrace = transaction()
+        inGrace.expirationDate = date.addingTimeInterval(-60)
+        inGrace.gracePeriodExpirationDate = date.addingTimeInterval(3_600)
+        let store = ProEntitlementStore(now: { self.date }, loadEntitlements: { [inGrace] })
+        defer { store.stop() }
+        await store.refreshEntitlements()
+        var update = inGrace
+        update.gracePeriodExpirationDate = nil
+        store.applyVerifiedTransaction(update)
+        XCTAssertTrue(store.isPro, "A transaction update must not drop the verified grace period")
+        var refunded = update
+        refunded.revocationDate = date
+        store.applyVerifiedTransaction(refunded)
+        XCTAssertFalse(store.isPro)
+        await store.refreshEntitlements()
+        XCTAssertFalse(store.isPro, "Stale history in grace must not undo a refund")
     }
 
     func testReconciledHistoryCanRemoveAnExpiredSubscription() async {
