@@ -350,8 +350,10 @@ final class ProEntitlementStore {
                 finished.resume()
             }
         }
-        if periodEndCompletion === finished { periodEndCompletion = nil }
-        if periodEndCheck == periodEnd {
+        // After a commit, scheduleExpiration already set the next hold.
+        let ownsHold = periodEndCompletion === finished
+        if ownsHold { periodEndCompletion = nil }
+        if ownsHold, periodEndCheck == periodEnd {
             periodEndCheck = nil
             periodEndTimerDue = nil
         }
