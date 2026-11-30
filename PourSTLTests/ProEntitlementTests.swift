@@ -635,6 +635,7 @@ final class ProEntitlementStoreTests: XCTestCase {
             }
         }
         guard let purchase else {
+            entitlementReadIsStuck = true
             Self.storeKitStalled = true
             XCTFail("SKTestSession.buyProduct did not finish within \(limit) seconds.")
             return
