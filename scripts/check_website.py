@@ -259,6 +259,12 @@ class WebsiteChecks(unittest.TestCase):
         self.assertNotIn("support@", lowered)
         self.assertNotIn("@example.com", lowered)
 
+    def test_support_and_privacy_link_to_private_vulnerability_reporting(self):
+        report_url = "https://github.com/aturnbough93-hue/PourSTL/security/advisories/new"
+        for name in ("support.html", "privacy.html"):
+            with self.subTest(page=name):
+                self.assertIn(report_url, self.pages[SITE / name].links)
+
     def test_homepage_explains_both_tiers_and_links_to_the_web_app(self):
         homepage = self.sources[SITE / "index.html"]
         plans = re.search(r'<section id="plans".*?</section>', homepage, flags=re.DOTALL)
