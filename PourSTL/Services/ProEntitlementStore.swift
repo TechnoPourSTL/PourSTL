@@ -330,7 +330,9 @@ final class ProEntitlementStore {
         let date = now()
         guard let periodEnd = periodEndCheck, date >= periodEnd else { return date }
         // Hold while the check runs or its timer is due (including after a
-        // resume), but not when the wall clock jumped ahead of the timer.
+        // resume). Being due allows `periodEndCheckLimit` of slack so the wall
+        // clock reaching the period end just before the timer fires doesn't
+        // flicker; a wall-clock jump further ahead of the timer gets no hold.
         let timerIsDue = periodEndTimerDue.map { .now >= $0 - periodEndCheckLimit } ?? false
         guard periodEndCompletion != nil || timerIsDue else { return date }
         return periodEnd.addingTimeInterval(-0.001)
