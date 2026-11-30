@@ -958,9 +958,12 @@ final class ProPurchaseStateTests: XCTestCase {
         try await rearmedRead.waitUntilStarted()
         currentDate = date.addingTimeInterval(1)
         XCTAssertTrue(store.isPro, "The re-armed check lost its hold.")
+        let observedBeforeGrace = recorder.values.count
         rearmedRead.resume(returning: [inGrace])
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitForObservers(recorder) { $0.count > observedBeforeGrace }
         XCTAssertFalse(recorder.values.contains(false), "Observed Pro states: \(recorder.values)")
+        // Past the original period end, so this needs the committed grace, not the hold.
+        currentDate = date.addingTimeInterval(1_800)
         XCTAssertTrue(store.isPro)
     }
 
