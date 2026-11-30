@@ -9,6 +9,8 @@ struct ProTransactionSnapshot: Equatable, Sendable {
     var transactionID: UInt64? = nil
     var purchaseDate: Date? = nil
     var isUpgraded: Bool = false
+    /// Set only from a verified renewal status that is in its billing grace period.
+    var gracePeriodExpirationDate: Date? = nil
 }
 
 /// Pure entitlement rules. StoreKit current entitlements are the source of truth;
@@ -18,14 +20,62 @@ enum ProEntitlementDecision {
         guard knownProductIDs.contains(transaction.productID) else { return false }
         if transaction.revocationDate != nil { return false }
         if transaction.isUpgraded { return false }
-        if let expirationDate = transaction.expirationDate, expirationDate <= now { return false }
+        if let accessEnd = accessEndDate(transaction), accessEnd <= now { return false }
         return true
+    }
+
+    /// The subscription period end, extended by a billing grace period that ends later.
+    static func accessEndDate(_ transaction: ProTransactionSnapshot) -> Date? {
+        guard let expirationDate = transaction.expirationDate else { return nil }
+        if let grace = transaction.gracePeriodExpirationDate, grace > expirationDate { return grace }
+        return expirationDate
     }
 
     static func activeProductIDs(in transactions: [ProTransactionSnapshot], knownProductIDs: Set<String>, now: Date) -> Set<String> {
         Set(transactions.compactMap { transaction in
             isActive(transaction, knownProductIDs: knownProductIDs, now: now) ? transaction.productID : nil
         })
+    }
+}
+
+/// A subscription renewal status reduced to the fields that can extend access.
+/// A payload is present only when StoreKit verified it, so unverified status
+/// data is never read.
+struct ProRenewalStatusSnapshot: Equatable, Sendable {
+    struct VerifiedTransaction: Equatable, Sendable {
+        var originalID: UInt64
+        var productID: String
+    }
+
+    struct VerifiedRenewal: Equatable, Sendable {
+        var originalTransactionID: UInt64
+        var gracePeriodExpirationDate: Date?
+    }
+
+    var isInGracePeriod: Bool
+    var transaction: VerifiedTransaction? = nil
+    var renewal: VerifiedRenewal? = nil
+}
+
+/// Apple keeps a subscription in its billing grace period in current entitlements
+/// after its expiration date. Only a verified status for the same subscription
+/// that StoreKit reports as in grace may extend access, and only to the verified
+/// renewal info's grace period expiration date.
+enum ProGracePeriod {
+    static func expirationDate(
+        originalTransactionID: UInt64,
+        productID: String,
+        statuses: [ProRenewalStatusSnapshot]
+    ) -> Date? {
+        statuses.compactMap { status -> Date? in
+            guard status.isInGracePeriod,
+                  let transaction = status.transaction,
+                  let renewal = status.renewal,
+                  transaction.originalID == originalTransactionID,
+                  renewal.originalTransactionID == originalTransactionID,
+                  transaction.productID == productID else { return nil }
+            return renewal.gracePeriodExpirationDate
+        }.max()
     }
 }
 

@@ -1,3 +1,4 @@
+import Observation
 import StoreKit
 import StoreKitTest
 import XCTest
@@ -82,6 +83,92 @@ final class ProEntitlementLogicTests: XCTestCase {
             isUpgraded: true
         )
         XCTAssertFalse(ProEntitlementDecision.isActive(snapshot, knownProductIDs: ProProductID.all, now: Date()))
+    }
+
+    func testActiveGracePeriodKeepsAccessAfterExpiration() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let snapshot = ProTransactionSnapshot(
+            productID: ProProductID.monthly,
+            revocationDate: nil,
+            expirationDate: now.addingTimeInterval(-3_600),
+            gracePeriodExpirationDate: now.addingTimeInterval(3_600)
+        )
+        XCTAssertTrue(ProEntitlementDecision.isActive(snapshot, knownProductIDs: ProProductID.all, now: now))
+        XCTAssertEqual(ProEntitlementDecision.accessEndDate(snapshot), now.addingTimeInterval(3_600))
+    }
+
+    func testGracePeriodEndAndEarlierGraceDateDoNotKeepAccess() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var snapshot = ProTransactionSnapshot(
+            productID: ProProductID.monthly,
+            revocationDate: nil,
+            expirationDate: now.addingTimeInterval(-3_600),
+            gracePeriodExpirationDate: now
+        )
+        XCTAssertFalse(ProEntitlementDecision.isActive(snapshot, knownProductIDs: ProProductID.all, now: now))
+        snapshot.expirationDate = now
+        snapshot.gracePeriodExpirationDate = now.addingTimeInterval(-60)
+        XCTAssertEqual(ProEntitlementDecision.accessEndDate(snapshot), now)
+        XCTAssertFalse(ProEntitlementDecision.isActive(snapshot, knownProductIDs: ProProductID.all, now: now))
+    }
+
+    func testGracePeriodCannotOverrideRefundUpgradeOrUnknownProduct() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let inGrace = ProTransactionSnapshot(
+            productID: ProProductID.monthly,
+            revocationDate: nil,
+            expirationDate: now.addingTimeInterval(-3_600),
+            gracePeriodExpirationDate: now.addingTimeInterval(3_600)
+        )
+        var refunded = inGrace
+        refunded.revocationDate = now
+        var upgraded = inGrace
+        upgraded.isUpgraded = true
+        var unknown = inGrace
+        unknown.productID = "bar.pourstl.app.pro.lifetime"
+        for snapshot in [refunded, upgraded, unknown] {
+            XCTAssertFalse(ProEntitlementDecision.isActive(snapshot, knownProductIDs: ProProductID.all, now: now))
+        }
+    }
+
+    func testGracePeriodRequiresVerifiedMatchingStatus() {
+        let grace = Date(timeIntervalSince1970: 1_700_003_600)
+        let valid = ProRenewalStatusSnapshot(
+            isInGracePeriod: true,
+            transaction: .init(originalID: 7, productID: ProProductID.monthly),
+            renewal: .init(originalTransactionID: 7, gracePeriodExpirationDate: grace)
+        )
+        func resolve(_ status: ProRenewalStatusSnapshot) -> Date? {
+            ProGracePeriod.expirationDate(originalTransactionID: 7, productID: ProProductID.monthly, statuses: [status])
+        }
+        XCTAssertEqual(resolve(valid), grace)
+
+        var rejected: [String: ProRenewalStatusSnapshot] = [:]
+        var status = valid
+        status.isInGracePeriod = false
+        rejected["billing retry or subscribed state"] = status
+        status = valid
+        status.transaction = nil
+        rejected["unverified transaction"] = status
+        status = valid
+        status.renewal = nil
+        rejected["unverified renewal info"] = status
+        status = valid
+        status.transaction?.originalID = 8
+        rejected["status for another subscription"] = status
+        status = valid
+        status.renewal?.originalTransactionID = 8
+        rejected["renewal info for another subscription"] = status
+        status = valid
+        status.transaction?.productID = ProProductID.yearly
+        rejected["status for another product"] = status
+        status = valid
+        status.renewal?.gracePeriodExpirationDate = nil
+        rejected["no grace period date"] = status
+        for (reason, status) in rejected {
+            XCTAssertNil(resolve(status), reason)
+        }
+        XCTAssertNil(ProGracePeriod.expirationDate(originalTransactionID: 7, productID: ProProductID.monthly, statuses: []))
     }
 
     func testMissingExpirationStaysActiveUntilRevoked() {
@@ -525,6 +612,78 @@ final class ProEntitlementStoreTests: XCTestCase {
         )
     }
 
+    /// Drives a real billing failure in the StoreKit test session. Pro must
+    /// stay on only once StoreKit reports grace, the subscription period has
+    /// ended and the verified grace deadline is still ahead.
+    func testStoreKitBillingGracePeriodKeepsPro() async throws {
+        session.billingGracePeriodIsEnabled = true
+        session.shouldEnterBillingRetryOnRenewal = true
+        defer {
+            session.shouldEnterBillingRetryOnRenewal = false
+            session.billingGracePeriodIsEnabled = false
+        }
+
+        let limit = StoreKitEntitlementReader.defaultTimeoutSeconds
+        let purchase: Result<Void, Error>? = await raceAgainstDeadline(
+            nanoseconds: UInt64(limit) * 1_000_000_000
+        ) { [session = self.session!] in
+            do {
+                _ = try await session.buyProduct(identifier: ProProductID.monthly)
+                return .success(())
+            } catch {
+                return .failure(error)
+            }
+        }
+        guard let purchase else {
+            entitlementReadIsStuck = true
+            Self.storeKitStalled = true
+            XCTFail("SKTestSession.buyProduct did not finish within \(limit) seconds.")
+            return
+        }
+        try purchase.get()
+        let unlocked = try await waitUntil { [store = self.store!] in
+            await store.refreshEntitlements()
+            return store.isPro
+        }
+        XCTAssertTrue(unlocked)
+        try session.forceRenewalOfSubscription(productIdentifier: ProProductID.monthly)
+
+        var observed = "no verified monthly entitlement"
+        let reachedGrace = try await waitUntil {
+            for await result in Transaction.currentEntitlements {
+                guard let entitlement = ProEntitlementStore.verifiedTransaction(result),
+                      entitlement.productID == ProProductID.monthly,
+                      let status = await entitlement.subscriptionStatus else { continue }
+                let now = Date()
+                let renewal = ProEntitlementStore.renewalStatusSnapshot(status)
+                let grace = ProGracePeriod.expirationDate(
+                    originalTransactionID: entitlement.originalID,
+                    productID: entitlement.productID,
+                    statuses: [renewal]
+                )
+                observed = "state \(status.state.rawValue), now \(now), expires \(String(describing: entitlement.expirationDate)), verified grace \(String(describing: grace)), renewal verified \(renewal.renewal != nil)"
+                guard status.state == .inGracePeriod,
+                      let expiration = entitlement.expirationDate, expiration <= now,
+                      let grace, grace > now else { return false }
+                return true
+            }
+            return false
+        }
+        print("StoreKit billing grace simulation: \(observed)")
+        guard reachedGrace else {
+            XCTFail("The StoreKit test session did not reach an in-grace status with a past expiration and a future verified grace deadline. Last status: \(observed)")
+            return
+        }
+        // A fresh store has no period-end hold, so only verified grace can grant Pro.
+        let relaunched = ProEntitlementStore(restorePurchases: {}, observesTransactionUpdates: false)
+        defer { relaunched.stop() }
+        try await bounded("ProEntitlementStore.refreshEntitlements()") { [relaunched] in
+            await relaunched.refreshEntitlements()
+        }
+        XCTAssertTrue(relaunched.isPro, "A verified billing grace period must keep PourSTL Pro. \(observed)")
+        XCTAssertEqual(relaunched.activeProductIDs, [ProProductID.monthly])
+    }
+
     func testRestoreFindsExternalPurchase() async throws {
         let store = self.store!
         _ = try await session.buyProduct(identifier: ProProductID.yearly)
@@ -718,14 +877,14 @@ final class ProPurchaseStateTests: XCTestCase {
         XCTAssertEqual(store.purchaseStatus, .succeeded)
     }
 
-    func testLateRefreshCannotEraseVerifiedPurchase() async {
+    func testLateRefreshCannotEraseVerifiedPurchase() async throws {
         let history = ProSuspendedOperation<[ProTransactionSnapshot]>()
         let store = ProEntitlementStore(now: { self.date }, loadEntitlements: {
             await history.run()
         })
         defer { store.stop() }
         let refresh = Task { await store.refreshEntitlements() }
-        await history.waitUntilStarted()
+        try await history.waitUntilStarted()
         await store.performPurchase { .verified(self.transaction()) }
         history.resume(returning: [])
         await refresh.value
@@ -733,17 +892,245 @@ final class ProPurchaseStateTests: XCTestCase {
         XCTAssertEqual(store.purchaseStatus, .succeeded)
     }
 
-    func testExpirationIsCheckedWithoutAnotherStoreKitEvent() async {
+    @MainActor
+    func testExpirationIsCheckedWithoutAnotherStoreKitEvent() async throws {
         var currentDate = date
+        var expiring = transaction()
+        expiring.expirationDate = date.addingTimeInterval(0.05)
         let store = ProEntitlementStore(now: { currentDate }, loadEntitlements: { [] })
         defer { store.stop() }
-        await store.performPurchase { .verified(self.transaction()) }
+        await store.performPurchase { .verified(expiring) }
         XCTAssertTrue(store.isPro)
-        currentDate = date.addingTimeInterval(3_600)
+        let recorder = ProStatusRecorder(store)
+        currentDate = date.addingTimeInterval(1)
+        try await waitForObservers(recorder) { $0.contains(false) }
         XCTAssertFalse(store.isPro)
         XCTAssertTrue(store.activeProductIDs.isEmpty)
         await store.refreshEntitlements()
         XCTAssertEqual(store.purchaseStatus, .idle)
+    }
+
+    @MainActor
+    func testVerifiedGracePeriodKeepsProUntilGraceEnds() async throws {
+        var currentDate = date
+        var inGrace = transaction()
+        inGrace.expirationDate = date.addingTimeInterval(-60)
+        inGrace.gracePeriodExpirationDate = date.addingTimeInterval(0.05)
+        let store = ProEntitlementStore(now: { currentDate }, loadEntitlements: { [inGrace] })
+        defer { store.stop() }
+        await store.refreshEntitlements()
+        XCTAssertTrue(store.isPro)
+        XCTAssertEqual(store.activeProductIDs, [ProProductID.monthly])
+        let recorder = ProStatusRecorder(store)
+        currentDate = date.addingTimeInterval(1)
+        try await waitForObservers(recorder) { $0.contains(false) }
+        XCTAssertFalse(store.isPro)
+    }
+
+    /// A commit made after the clock moved back re-arms the same period end.
+    /// The earlier check must not clear the re-armed check's hold.
+    @MainActor
+    func testRearmedPeriodEndCheckKeepsItsHold() async throws {
+        var currentDate = date
+        var renewing = transaction()
+        renewing.expirationDate = date.addingTimeInterval(0.05)
+        var inGrace = renewing
+        inGrace.gracePeriodExpirationDate = date.addingTimeInterval(3_600)
+        let firstRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        let rearmedRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        var reads = 0
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: {
+                reads += 1
+                return await (reads == 1 ? firstRead : rearmedRead).run()
+            },
+            restorePurchases: {},
+            observesTransactionUpdates: false
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(renewing)
+        let recorder = ProStatusRecorder(store)
+        currentDate = date.addingTimeInterval(1)
+        try await firstRead.waitUntilStarted()
+        currentDate = date
+        firstRead.resume(returning: [renewing])
+        try await rearmedRead.waitUntilStarted()
+        currentDate = date.addingTimeInterval(1)
+        XCTAssertTrue(store.isPro, "The re-armed check lost its hold.")
+        let observedBeforeGrace = recorder.values.count
+        rearmedRead.resume(returning: [inGrace])
+        try await waitForObservers(recorder) { $0.count > observedBeforeGrace }
+        XCTAssertFalse(recorder.values.contains(false), "Observed Pro states: \(recorder.values)")
+        // Past the original period end, so this needs the committed grace, not the hold.
+        currentDate = date.addingTimeInterval(1_800)
+        XCTAssertTrue(store.isPro)
+    }
+
+    /// A refresh superseded by a newer one commits nothing, so the period-end
+    /// hold must last until the newer read commits.
+    @MainActor
+    func testSupersededPeriodEndRefreshKeepsHoldingPro() async throws {
+        var currentDate = date
+        var renewing = transaction()
+        renewing.expirationDate = date.addingTimeInterval(0.05)
+        var inGrace = renewing
+        inGrace.gracePeriodExpirationDate = date.addingTimeInterval(3_600)
+        let periodEndRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        let laterRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        var reads = 0
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: {
+                reads += 1
+                return await (reads == 1 ? periodEndRead : laterRead).run()
+            },
+            restorePurchases: {},
+            observesTransactionUpdates: false
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(renewing)
+        let recorder = ProStatusRecorder(store)
+        currentDate = date.addingTimeInterval(1)
+        try await periodEndRead.waitUntilStarted()
+        let later = Task { await store.refreshEntitlements() }
+        try await laterRead.waitUntilStarted()
+        periodEndRead.resume(returning: [])
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(recorder.values, [], "The hold ended before the newer read committed.")
+        XCTAssertTrue(store.isPro)
+        laterRead.resume(returning: [inGrace])
+        await later.value
+        try await waitForObservers(recorder) { !$0.isEmpty }
+        XCTAssertFalse(recorder.values.contains(false), "Observed Pro states: \(recorder.values)")
+        XCTAssertTrue(store.isPro)
+    }
+
+    /// Resuming long after the period end, before the timer task runs, must
+    /// not briefly lock a subscription StoreKit may still report in grace.
+    @MainActor
+    func testResumeLongAfterPeriodEndHoldsProUntilTheCheck() {
+        var currentDate = date
+        var renewing = transaction()
+        renewing.expirationDate = date.addingTimeInterval(0.05)
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: { [] },
+            restorePurchases: {},
+            observesTransactionUpdates: false
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(renewing)
+        currentDate = date.addingTimeInterval(3 * 3_600)
+        XCTAssertTrue(store.isPro)
+    }
+
+    /// When only the wall clock jumps past the period end, long before the
+    /// timer is due, nothing holds Pro.
+    @MainActor
+    func testClockJumpPastPeriodEndDoesNotHoldPro() {
+        var currentDate = date
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: { [] },
+            restorePurchases: {},
+            observesTransactionUpdates: false
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(transaction())
+        currentDate = date.addingTimeInterval(3_600)
+        XCTAssertFalse(store.isPro)
+    }
+
+    /// A stalled StoreKit read at the period end must not leave an expired
+    /// subscription looking active.
+    @MainActor
+    func testStalledPeriodEndCheckStillExpiresPro() async throws {
+        var currentDate = date
+        var expiring = transaction()
+        expiring.expirationDate = date.addingTimeInterval(0.05)
+        let history = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: { await history.run() },
+            restorePurchases: {},
+            observesTransactionUpdates: false,
+            periodEndCheckLimit: .milliseconds(100)
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(expiring)
+        let recorder = ProStatusRecorder(store)
+        currentDate = date.addingTimeInterval(1)
+        try await history.waitUntilStarted()
+        XCTAssertTrue(store.isPro, "Pro is held while the period end is re-checked.")
+        try await waitForObservers(recorder) { $0.contains(false) }
+        XCTAssertFalse(store.isPro)
+        history.resume(returning: [])
+    }
+
+    /// A renewal applied while the period-end read stalls must still get its
+    /// own expiry check once the stalled check times out.
+    @MainActor
+    func testRenewalDuringStalledPeriodEndCheckSchedulesItsExpiry() async throws {
+        var currentDate = date
+        var expiring = transaction()
+        expiring.expirationDate = date.addingTimeInterval(0.05)
+        var renewal = transaction()
+        renewal.transactionID = 2
+        renewal.purchaseDate = date.addingTimeInterval(1)
+        renewal.expirationDate = date.addingTimeInterval(1.3)
+        let stalledRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        let renewalExpiryRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        var reads = 0
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: {
+                reads += 1
+                return await (reads == 1 ? stalledRead : renewalExpiryRead).run()
+            },
+            restorePurchases: {},
+            observesTransactionUpdates: false,
+            periodEndCheckLimit: .milliseconds(100)
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(expiring)
+        currentDate = date.addingTimeInterval(1)
+        try await stalledRead.waitUntilStarted()
+        store.applyVerifiedTransaction(renewal)
+        XCTAssertTrue(store.isPro)
+
+        try await renewalExpiryRead.waitUntilStarted()
+        XCTAssertTrue(store.isPro)
+        stalledRead.resume(returning: [])
+        renewalExpiryRead.resume(returning: [])
+    }
+
+    func testExpiredSubscriptionWithoutVerifiedGraceIsNotPro() async {
+        var expired = transaction()
+        expired.expirationDate = date.addingTimeInterval(-60)
+        let store = ProEntitlementStore(now: { self.date }, loadEntitlements: { [expired] })
+        defer { store.stop() }
+        await store.refreshEntitlements()
+        XCTAssertFalse(store.isPro)
+    }
+
+    func testTransactionUpdateKeepsVerifiedGraceButNotAfterRefund() async {
+        var inGrace = transaction()
+        inGrace.expirationDate = date.addingTimeInterval(-60)
+        inGrace.gracePeriodExpirationDate = date.addingTimeInterval(3_600)
+        let store = ProEntitlementStore(now: { self.date }, loadEntitlements: { [inGrace] })
+        defer { store.stop() }
+        await store.refreshEntitlements()
+        var update = inGrace
+        update.gracePeriodExpirationDate = nil
+        store.applyVerifiedTransaction(update)
+        XCTAssertTrue(store.isPro, "A transaction update must not drop the verified grace period")
+        var refunded = update
+        refunded.revocationDate = date
+        store.applyVerifiedTransaction(refunded)
+        XCTAssertFalse(store.isPro)
+        await store.refreshEntitlements()
+        XCTAssertFalse(store.isPro, "Stale history in grace must not undo a refund")
     }
 
     func testReconciledHistoryCanRemoveAnExpiredSubscription() async {
@@ -884,7 +1271,7 @@ final class ProPurchaseStateTests: XCTestCase {
         XCTAssertFalse(store.isPro)
     }
 
-    func testOverlappingPurchaseAndRestoreDoNotStart() async {
+    func testOverlappingPurchaseAndRestoreDoNotStart() async throws {
         let result = ProSuspendedOperation<ProPurchaseOutcome>()
         var restores = 0
         var extraPurchases = 0
@@ -896,7 +1283,7 @@ final class ProPurchaseStateTests: XCTestCase {
         let purchase = Task {
             await store.performPurchase { await result.run() }
         }
-        await result.waitUntilStarted()
+        try await result.waitUntilStarted()
         XCTAssertEqual(store.purchaseStatus, .inProgress)
         store.resetTransientStatus()
         await store.restore()
@@ -910,6 +1297,92 @@ final class ProPurchaseStateTests: XCTestCase {
         result.resume(returning: .cancelled)
         await purchase.value
         XCTAssertEqual(store.purchaseStatus, .cancelled)
+    }
+
+    /// When the period ends while the app is open, observers must not see an
+    /// expired subscription before the refresh has read its billing grace.
+    @MainActor
+    func testGraceUserIsNeverShownExpiredAtPeriodEnd() async throws {
+        var currentDate = date
+        var renewing = transaction()
+        renewing.expirationDate = date.addingTimeInterval(0.05)
+        var inGrace = renewing
+        inGrace.gracePeriodExpirationDate = date.addingTimeInterval(3_600)
+        let history = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: { await history.run() },
+            restorePurchases: {},
+            observesTransactionUpdates: false
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(renewing)
+        XCTAssertTrue(store.isPro)
+        let recorder = ProStatusRecorder(store)
+        currentDate = date.addingTimeInterval(1)
+
+        try await history.waitUntilStarted()
+        XCTAssertEqual(recorder.values, [], "Observers woke before the grace period was read.")
+        XCTAssertTrue(store.isPro, "A screen redrawn during the re-check must still see Pro.")
+        history.resume(returning: [inGrace])
+        try await waitForObservers(recorder) { !$0.isEmpty }
+
+        XCTAssertFalse(recorder.values.contains(false), "Observed Pro states: \(recorder.values)")
+        XCTAssertTrue(store.isPro)
+    }
+
+    /// A transaction update has no renewal status, so one arriving during the
+    /// period-end re-check must not end the hold before grace is read.
+    @MainActor
+    func testTransactionUpdateDuringPeriodEndCheckKeepsHoldingPro() async throws {
+        var currentDate = date
+        var renewing = transaction()
+        renewing.expirationDate = date.addingTimeInterval(0.05)
+        var inGrace = renewing
+        inGrace.gracePeriodExpirationDate = date.addingTimeInterval(3_600)
+        let periodEndRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        let laterRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        var reads = 0
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: {
+                reads += 1
+                return await (reads == 1 ? periodEndRead : laterRead).run()
+            },
+            restorePurchases: {},
+            observesTransactionUpdates: false
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(renewing)
+        let recorder = ProStatusRecorder(store)
+        currentDate = date.addingTimeInterval(1)
+
+        try await periodEndRead.waitUntilStarted()
+        // As the update handler does: apply the update, then refresh.
+        store.applyVerifiedTransaction(renewing)
+        XCTAssertTrue(store.isPro, "An update without renewal status ended the period-end hold.")
+        let later = Task { @MainActor in await store.refreshEntitlements() }
+        try await laterRead.waitUntilStarted()
+        periodEndRead.resume(returning: [renewing])
+        XCTAssertTrue(store.isPro)
+        laterRead.resume(returning: [inGrace])
+        await later.value
+        currentDate = date.addingTimeInterval(1_800)
+
+        XCTAssertFalse(recorder.values.contains(false), "Observed Pro states: \(recorder.values)")
+        XCTAssertTrue(store.isPro)
+    }
+
+    @MainActor
+    private func waitForObservers(
+        _ recorder: ProStatusRecorder,
+        until condition: ([Bool]) -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition(recorder.values), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(condition(recorder.values), "Observed Pro states: \(recorder.values)")
     }
 
     private func makeStore() -> ProEntitlementStore {
@@ -929,6 +1402,29 @@ final class ProPurchaseStateTests: XCTestCase {
     private enum TestFailure: Error { case offline }
 }
 
+/// Records the Pro state each time the store wakes its observers.
+@MainActor
+private final class ProStatusRecorder {
+    private(set) var values: [Bool] = []
+    private let store: ProEntitlementStore
+
+    init(_ store: ProEntitlementStore) {
+        self.store = store
+        track()
+    }
+
+    private func track() {
+        withObservationTracking { _ = store.isPro } onChange: { [weak self] in
+            Task { @MainActor in self?.record() }
+        }
+    }
+
+    private func record() {
+        values.append(store.isPro)
+        track()
+    }
+}
+
 /// A handshake makes interleaving tests deterministic without sleeps or yields.
 @MainActor
 private final class ProSuspendedOperation<Value> {
@@ -945,9 +1441,20 @@ private final class ProSuspendedOperation<Value> {
         }
     }
 
-    func waitUntilStarted() async {
+    /// Throws instead of hanging if the operation never starts, so the test stops.
+    func waitUntilStarted(within limit: Duration = .seconds(10)) async throws {
         guard !hasStarted else { return }
+        let deadline = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: limit)
+            guard let self, !self.hasStarted, let waiter = self.started else { return }
+            self.started = nil
+            waiter.resume()
+        }
         await withCheckedContinuation { started = $0 }
+        deadline.cancel()
+        guard hasStarted else {
+            throw StoreKitFixtureFailure("The suspended operation did not start within \(limit).")
+        }
     }
 
     func resume(returning value: Value) {
