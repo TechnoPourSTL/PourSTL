@@ -300,8 +300,10 @@ final class ProEntitlementStore {
         expirationTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard let self, !Task.isCancelled else { return }
-            self.entitlementRevision += 1
+            // Re-read first: a subscription entering billing grace must not
+            // briefly wake observers as expired before its grace date is known.
             await self.refreshEntitlements()
+            self.entitlementRevision += 1
         }
     }
 
