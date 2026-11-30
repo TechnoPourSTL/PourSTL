@@ -35,6 +35,10 @@ Deployment/build details: [website README](../website/README.md). No API token, 
 Free iPhone recipes scale up to 24 servings. A verified Pro entitlement unlocks
 on-device ingredient costing, batches up to 200 servings, and CSV prep sheets.
 Debug UI fixtures cover both tiers without purchasing. Release uses real StoreKit.
+A subscription in Apple's billing grace period keeps Pro until the grace period
+ends, but only when StoreKit verifies its renewal status
+([#85](https://github.com/aturnbough93-hue/PourSTL/pull/85)). Billing retry
+after grace ends, refunds and upgrades do not keep access.
 
 The [iOS tests](https://github.com/aturnbough93-hue/PourSTL/actions/runs/45695599134)
 and [6.9-inch simulator QA](https://github.com/aturnbough93-hue/PourSTL/actions/runs/45695598973)
@@ -43,8 +47,9 @@ passed on PR #33's test merge commit
 The fix is test-only: the local fixture allows up to 10 minutes for its first
 entitlement sync, bounds later waits, and clears transactions again if StoreKit reports a
 subscription after cleanup. A timeout fails the test; it is not treated as an
-empty entitlement result. These checks do not replace purchase, restore, and
-expiration testing with the configured products in Apple's sandbox.
+empty entitlement result. These checks do not replace purchase, restore,
+expiration and billing grace period testing with the configured products in
+Apple's sandbox.
 
 [#56](https://github.com/aturnbough93-hue/PourSTL/pull/56) added
 [Release checks](../.github/workflows/release-checks.yml), which reruns Quality

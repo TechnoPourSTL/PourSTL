@@ -33,5 +33,5 @@ The copy above is mirrored into machine-checkable draft files under `appstore/me
 
 - Capture fresh screenshots of the exact release interface showing Home and My Bar, a scaled recipe, and Pro costing/event/menu/par tools. Follow [Apple’s screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications) for the selected devices. Do not reuse historical files in `qa/screenshots/`.
 - Confirm the age-rating questionnaire for alcohol references, export compliance, privacy answers, support contact, build number, and the legal URLs in App Store Connect.
-- Verify purchase, restore and expiration on Apple’s sandbox using the configured products. Verify barcode scanning, haptics and accessibility on a physical iPhone.
+- Verify purchase, restore, expiration and billing grace period on Apple’s sandbox using the configured products. Verify barcode scanning, haptics and accessibility on a physical iPhone.
 - For Andrew’s direct install, use a registered iPhone and an ad hoc provisioning profile with the matching distribution signing identity. See [Apple’s ad hoc provisioning instructions](https://developer.apple.com/help/account/provisioning-profiles/create-an-ad-hoc-provisioning-profile/) and [the testing guide](PERSONAL_TESTING.md).
