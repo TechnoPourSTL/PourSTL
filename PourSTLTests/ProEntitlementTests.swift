@@ -1068,6 +1068,43 @@ final class ProPurchaseStateTests: XCTestCase {
         history.resume(returning: [])
     }
 
+    /// A renewal applied while the period-end read stalls must still get its
+    /// own expiry check once the stalled check times out.
+    @MainActor
+    func testRenewalDuringStalledPeriodEndCheckSchedulesItsExpiry() async throws {
+        var currentDate = date
+        var expiring = transaction()
+        expiring.expirationDate = date.addingTimeInterval(0.05)
+        var renewal = transaction()
+        renewal.transactionID = 2
+        renewal.purchaseDate = date.addingTimeInterval(1)
+        renewal.expirationDate = date.addingTimeInterval(1.3)
+        let stalledRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        let renewalExpiryRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        var reads = 0
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: {
+                reads += 1
+                return await (reads == 1 ? stalledRead : renewalExpiryRead).run()
+            },
+            restorePurchases: {},
+            observesTransactionUpdates: false,
+            periodEndCheckLimit: .milliseconds(100)
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(expiring)
+        currentDate = date.addingTimeInterval(1)
+        try await stalledRead.waitUntilStarted()
+        store.applyVerifiedTransaction(renewal)
+        XCTAssertTrue(store.isPro)
+
+        try await renewalExpiryRead.waitUntilStarted()
+        XCTAssertTrue(store.isPro)
+        stalledRead.resume(returning: [])
+        renewalExpiryRead.resume(returning: [])
+    }
+
     func testExpiredSubscriptionWithoutVerifiedGraceIsNotPro() async {
         var expired = transaction()
         expired.expirationDate = date.addingTimeInterval(-60)
