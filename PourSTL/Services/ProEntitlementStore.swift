@@ -39,6 +39,9 @@ final class ProEntitlementStore {
     /// reaches it stays active, so a billing grace period StoreKit has not yet
     /// reported cannot briefly lock Pro and close a Pro screen.
     private var periodEndCheck: Date?
+    /// When the period-end timer is due. It counts time asleep, so it is due
+    /// right after a resume, but not when only the wall clock jumps forward.
+    private var periodEndTimerDue: ContinuousClock.Instant?
     private var periodEndCompletion: PeriodEndCheckCompletion?
     private let periodEndCheckLimit: Duration
     private var hasStarted = false
@@ -112,6 +115,7 @@ final class ProEntitlementStore {
         expirationTask?.cancel()
         expirationTask = nil
         periodEndCheck = nil
+        periodEndTimerDue = nil
         periodEndCompletion?.resume()
         periodEndCompletion = nil
         refreshGeneration += 1
@@ -309,10 +313,12 @@ final class ProEntitlementStore {
         }).min() else {
             expirationTask = nil
             periodEndCheck = nil
+            periodEndTimerDue = nil
             return
         }
         periodEndCheck = expiration
         let delay = max(0, expiration.timeIntervalSince(currentDate))
+        periodEndTimerDue = .now + .seconds(delay)
         expirationTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard let self, !Task.isCancelled else { return }
@@ -323,11 +329,10 @@ final class ProEntitlementStore {
     private func decisionDate() -> Date {
         let date = now()
         guard let periodEnd = periodEndCheck, date >= periodEnd else { return date }
-        // Without a running check (e.g. the clock jumped forward), hold only
-        // as long as a check itself may take.
-        let limit = Double(periodEndCheckLimit.components.seconds)
-            + Double(periodEndCheckLimit.components.attoseconds) / 1e18
-        guard periodEndCompletion != nil || date < periodEnd.addingTimeInterval(limit) else { return date }
+        // Hold while the check runs or its timer is due (including after a
+        // resume), but not when the wall clock jumped ahead of the timer.
+        let timerIsDue = periodEndTimerDue.map { .now >= $0 - periodEndCheckLimit } ?? false
+        guard periodEndCompletion != nil || timerIsDue else { return date }
         return periodEnd.addingTimeInterval(-0.001)
     }
 
@@ -346,7 +351,10 @@ final class ProEntitlementStore {
             }
         }
         if periodEndCompletion === finished { periodEndCompletion = nil }
-        if periodEndCheck == periodEnd { periodEndCheck = nil }
+        if periodEndCheck == periodEnd {
+            periodEndCheck = nil
+            periodEndTimerDue = nil
+        }
         entitlementRevision += 1
     }
 

@@ -965,10 +965,29 @@ final class ProPurchaseStateTests: XCTestCase {
         XCTAssertTrue(store.isPro)
     }
 
-    /// With no check running, e.g. after the clock jumps forward, the hold
-    /// lasts at most one check limit past the period end.
+    /// Resuming long after the period end, before the timer task runs, must
+    /// not briefly lock a subscription StoreKit may still report in grace.
     @MainActor
-    func testClockPastPeriodEndDoesNotHoldProWithoutACheck() {
+    func testResumeLongAfterPeriodEndHoldsProUntilTheCheck() {
+        var currentDate = date
+        var renewing = transaction()
+        renewing.expirationDate = date.addingTimeInterval(0.05)
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: { [] },
+            restorePurchases: {},
+            observesTransactionUpdates: false
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(renewing)
+        currentDate = date.addingTimeInterval(3 * 3_600)
+        XCTAssertTrue(store.isPro)
+    }
+
+    /// When only the wall clock jumps past the period end, long before the
+    /// timer is due, nothing holds Pro.
+    @MainActor
+    func testClockJumpPastPeriodEndDoesNotHoldPro() {
         var currentDate = date
         let store = ProEntitlementStore(
             now: { currentDate },
@@ -979,8 +998,6 @@ final class ProPurchaseStateTests: XCTestCase {
         defer { store.stop() }
         store.applyVerifiedTransaction(transaction())
         currentDate = date.addingTimeInterval(3_600)
-        XCTAssertTrue(store.isPro)
-        currentDate = date.addingTimeInterval(3_610)
         XCTAssertFalse(store.isPro)
     }
 
