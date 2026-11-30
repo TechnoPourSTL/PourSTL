@@ -38,7 +38,8 @@ Debug UI fixtures cover both tiers without purchasing. Release uses real StoreKi
 A subscription in Apple's billing grace period keeps Pro until the grace period
 ends, but only when StoreKit verifies its renewal status
 ([#85](https://github.com/aturnbough93-hue/PourSTL/pull/85)). Billing retry
-after grace ends, refunds and upgrades do not keep access.
+after grace ends and refunds end access, and a transaction superseded by an
+upgrade does not grant access on its own (the upgraded subscription does).
 
 The [iOS tests](https://github.com/aturnbough93-hue/PourSTL/actions/runs/45695599134)
 and [6.9-inch simulator QA](https://github.com/aturnbough93-hue/PourSTL/actions/runs/45695598973)
