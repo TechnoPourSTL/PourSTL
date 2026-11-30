@@ -927,6 +927,43 @@ final class ProPurchaseStateTests: XCTestCase {
         XCTAssertFalse(store.isPro)
     }
 
+    /// A commit made after the clock moved back re-arms the same period end.
+    /// The earlier check must not clear the re-armed check's hold.
+    @MainActor
+    func testRearmedPeriodEndCheckKeepsItsHold() async throws {
+        var currentDate = date
+        var renewing = transaction()
+        renewing.expirationDate = date.addingTimeInterval(0.05)
+        var inGrace = renewing
+        inGrace.gracePeriodExpirationDate = date.addingTimeInterval(3_600)
+        let firstRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        let rearmedRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        var reads = 0
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: {
+                reads += 1
+                return await (reads == 1 ? firstRead : rearmedRead).run()
+            },
+            restorePurchases: {},
+            observesTransactionUpdates: false
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(renewing)
+        let recorder = ProStatusRecorder(store)
+        currentDate = date.addingTimeInterval(1)
+        await firstRead.waitUntilStarted()
+        currentDate = date
+        firstRead.resume(returning: [renewing])
+        await rearmedRead.waitUntilStarted()
+        currentDate = date.addingTimeInterval(1)
+        XCTAssertTrue(store.isPro, "The re-armed check lost its hold.")
+        rearmedRead.resume(returning: [inGrace])
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(recorder.values.contains(false), "Observed Pro states: \(recorder.values)")
+        XCTAssertTrue(store.isPro)
+    }
+
     /// A refresh superseded by a newer one commits nothing, so the period-end
     /// hold must last until the newer read commits.
     @MainActor
