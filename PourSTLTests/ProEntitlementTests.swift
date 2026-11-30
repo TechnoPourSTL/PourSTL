@@ -907,6 +907,64 @@ final class ProPurchaseStateTests: XCTestCase {
         XCTAssertFalse(store.isPro)
     }
 
+    /// A refresh superseded by a newer one commits nothing, so the period-end
+    /// hold must last until the newer read commits.
+    @MainActor
+    func testSupersededPeriodEndRefreshKeepsHoldingPro() async throws {
+        var currentDate = date
+        var renewing = transaction()
+        renewing.expirationDate = date.addingTimeInterval(0.05)
+        var inGrace = renewing
+        inGrace.gracePeriodExpirationDate = date.addingTimeInterval(3_600)
+        let periodEndRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        let laterRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        var reads = 0
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: {
+                reads += 1
+                return await (reads == 1 ? periodEndRead : laterRead).run()
+            },
+            restorePurchases: {},
+            observesTransactionUpdates: false
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(renewing)
+        let recorder = ProStatusRecorder(store)
+        currentDate = date.addingTimeInterval(1)
+        await periodEndRead.waitUntilStarted()
+        let later = Task { await store.refreshEntitlements() }
+        await laterRead.waitUntilStarted()
+        periodEndRead.resume(returning: [])
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(recorder.values, [], "The hold ended before the newer read committed.")
+        XCTAssertTrue(store.isPro)
+        laterRead.resume(returning: [inGrace])
+        await later.value
+        try await waitForObservers(recorder) { !$0.isEmpty }
+        XCTAssertFalse(recorder.values.contains(false), "Observed Pro states: \(recorder.values)")
+        XCTAssertTrue(store.isPro)
+    }
+
+    /// With no check running, e.g. after the clock jumps forward, the hold
+    /// lasts at most one check limit past the period end.
+    @MainActor
+    func testClockPastPeriodEndDoesNotHoldProWithoutACheck() {
+        var currentDate = date
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: { [] },
+            restorePurchases: {},
+            observesTransactionUpdates: false
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(transaction())
+        currentDate = date.addingTimeInterval(3_600)
+        XCTAssertTrue(store.isPro)
+        currentDate = date.addingTimeInterval(3_610)
+        XCTAssertFalse(store.isPro)
+    }
+
     /// A stalled StoreKit read at the period end must not leave an expired
     /// subscription looking active.
     @MainActor

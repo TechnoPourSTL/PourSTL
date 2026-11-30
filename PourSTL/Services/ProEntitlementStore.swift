@@ -39,6 +39,7 @@ final class ProEntitlementStore {
     /// reaches it stays active, so a billing grace period StoreKit has not yet
     /// reported cannot briefly lock Pro and close a Pro screen.
     private var periodEndCheck: Date?
+    private var periodEndCompletion: PeriodEndCheckCompletion?
     private let periodEndCheckLimit: Duration
     private var hasStarted = false
     private var refreshGeneration = 0
@@ -111,6 +112,8 @@ final class ProEntitlementStore {
         expirationTask?.cancel()
         expirationTask = nil
         periodEndCheck = nil
+        periodEndCompletion?.resume()
+        periodEndCompletion = nil
         refreshGeneration += 1
         hasStarted = false
     }
@@ -295,6 +298,9 @@ final class ProEntitlementStore {
     }
 
     private func scheduleExpiration() {
+        // Entitlements were just committed, so a pending period-end check is done.
+        periodEndCompletion?.resume()
+        periodEndCompletion = nil
         expirationTask?.cancel()
         let currentDate = now()
         guard let expiration = entitlementSnapshots.compactMap({ transaction -> Date? in
@@ -317,24 +323,29 @@ final class ProEntitlementStore {
     private func decisionDate() -> Date {
         let date = now()
         guard let periodEnd = periodEndCheck, date >= periodEnd else { return date }
+        // Without a running check (e.g. the clock jumped forward), hold only
+        // as long as a check itself may take.
+        let limit = Double(periodEndCheckLimit.components.seconds)
+            + Double(periodEndCheckLimit.components.attoseconds) / 1e18
+        guard periodEndCompletion != nil || date < periodEnd.addingTimeInterval(limit) else { return date }
         return periodEnd.addingTimeInterval(-0.001)
     }
 
-    /// Re-read before waking observers, so billing grace is known first. A
-    /// stalled read stops holding the subscription after `periodEndCheckLimit`.
+    /// Re-read before waking observers, so billing grace is known first. The
+    /// check ends when any refresh or update commits entitlements, or after
+    /// `periodEndCheckLimit` if StoreKit stalls.
     private func checkPeriodEnd(_ periodEnd: Date) async {
         let finished = PeriodEndCheckCompletion()
+        periodEndCompletion = finished
         await withCheckedContinuation { continuation in
             finished.continuation = continuation
-            Task { @MainActor [weak self] in
-                await self?.refreshEntitlements()
-                finished.resume()
-            }
+            Task { @MainActor [weak self] in await self?.refreshEntitlements() }
             Task { @MainActor [limit = self.periodEndCheckLimit] in
                 try? await Task.sleep(for: limit)
                 finished.resume()
             }
         }
+        if periodEndCompletion === finished { periodEndCompletion = nil }
         if periodEndCheck == periodEnd { periodEndCheck = nil }
         entitlementRevision += 1
     }
