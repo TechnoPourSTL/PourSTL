@@ -870,31 +870,65 @@ final class ProPurchaseStateTests: XCTestCase {
         XCTAssertEqual(store.purchaseStatus, .succeeded)
     }
 
-    func testExpirationIsCheckedWithoutAnotherStoreKitEvent() async {
+    @MainActor
+    func testExpirationIsCheckedWithoutAnotherStoreKitEvent() async throws {
         var currentDate = date
+        var expiring = transaction()
+        expiring.expirationDate = date.addingTimeInterval(0.05)
         let store = ProEntitlementStore(now: { currentDate }, loadEntitlements: { [] })
         defer { store.stop() }
-        await store.performPurchase { .verified(self.transaction()) }
+        await store.performPurchase { .verified(expiring) }
         XCTAssertTrue(store.isPro)
-        currentDate = date.addingTimeInterval(3_600)
+        let recorder = ProStatusRecorder(store)
+        currentDate = date.addingTimeInterval(1)
+        try await waitForObservers(recorder) { $0.contains(false) }
         XCTAssertFalse(store.isPro)
         XCTAssertTrue(store.activeProductIDs.isEmpty)
         await store.refreshEntitlements()
         XCTAssertEqual(store.purchaseStatus, .idle)
     }
 
-    func testVerifiedGracePeriodKeepsProUntilGraceEnds() async {
+    @MainActor
+    func testVerifiedGracePeriodKeepsProUntilGraceEnds() async throws {
         var currentDate = date
         var inGrace = transaction()
         inGrace.expirationDate = date.addingTimeInterval(-60)
-        inGrace.gracePeriodExpirationDate = date.addingTimeInterval(3_600)
+        inGrace.gracePeriodExpirationDate = date.addingTimeInterval(0.05)
         let store = ProEntitlementStore(now: { currentDate }, loadEntitlements: { [inGrace] })
         defer { store.stop() }
         await store.refreshEntitlements()
         XCTAssertTrue(store.isPro)
         XCTAssertEqual(store.activeProductIDs, [ProProductID.monthly])
-        currentDate = date.addingTimeInterval(3_600)
+        let recorder = ProStatusRecorder(store)
+        currentDate = date.addingTimeInterval(1)
+        try await waitForObservers(recorder) { $0.contains(false) }
         XCTAssertFalse(store.isPro)
+    }
+
+    /// A stalled StoreKit read at the period end must not leave an expired
+    /// subscription looking active.
+    @MainActor
+    func testStalledPeriodEndCheckStillExpiresPro() async throws {
+        var currentDate = date
+        var expiring = transaction()
+        expiring.expirationDate = date.addingTimeInterval(0.05)
+        let history = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: { await history.run() },
+            restorePurchases: {},
+            observesTransactionUpdates: false,
+            periodEndCheckLimit: .milliseconds(100)
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(expiring)
+        let recorder = ProStatusRecorder(store)
+        currentDate = date.addingTimeInterval(1)
+        await history.waitUntilStarted()
+        XCTAssertTrue(store.isPro, "Pro is held while the period end is re-checked.")
+        try await waitForObservers(recorder) { $0.contains(false) }
+        XCTAssertFalse(store.isPro)
+        history.resume(returning: [])
     }
 
     func testExpiredSubscriptionWithoutVerifiedGraceIsNotPro() async {
@@ -1115,15 +1149,24 @@ final class ProPurchaseStateTests: XCTestCase {
 
         await history.waitUntilStarted()
         XCTAssertEqual(recorder.values, [], "Observers woke before the grace period was read.")
+        XCTAssertTrue(store.isPro, "A screen redrawn during the re-check must still see Pro.")
         history.resume(returning: [inGrace])
-        let deadline = ContinuousClock.now + .seconds(2)
-        while recorder.values.isEmpty, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitForObservers(recorder) { !$0.isEmpty }
 
-        XCTAssertFalse(recorder.values.isEmpty)
         XCTAssertFalse(recorder.values.contains(false), "Observed Pro states: \(recorder.values)")
         XCTAssertTrue(store.isPro)
+    }
+
+    @MainActor
+    private func waitForObservers(
+        _ recorder: ProStatusRecorder,
+        until condition: ([Bool]) -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition(recorder.values), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(condition(recorder.values), "Observed Pro states: \(recorder.values)")
     }
 
     private func makeStore() -> ProEntitlementStore {

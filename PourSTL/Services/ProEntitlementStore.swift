@@ -18,7 +18,7 @@ final class ProEntitlementStore {
         // An expiry wakes observers even when StoreKit sends no new transaction.
         _ = entitlementRevision
         return ProEntitlementDecision.activeProductIDs(
-            in: entitlementSnapshots, knownProductIDs: ProProductID.all, now: now()
+            in: entitlementSnapshots, knownProductIDs: ProProductID.all, now: decisionDate()
         )
     }
 
@@ -35,6 +35,11 @@ final class ProEntitlementStore {
     // Keep a directly verified transaction until currentEntitlements catches up.
     private var unreconciledTransactions: [String: ProTransactionSnapshot] = [:]
     private var expirationTask: Task<Void, Never>?
+    /// The next period end. Until its re-check finishes, a subscription that
+    /// reaches it stays active, so a billing grace period StoreKit has not yet
+    /// reported cannot briefly lock Pro and close a Pro screen.
+    private var periodEndCheck: Date?
+    private let periodEndCheckLimit: Duration
     private var hasStarted = false
     private var refreshGeneration = 0
     private var operationInProgress = false
@@ -47,9 +52,11 @@ final class ProEntitlementStore {
         now: @escaping () -> Date = Date.init,
         loadEntitlements: (() async -> [ProTransactionSnapshot])? = nil,
         restorePurchases: (() async throws -> Void)? = nil,
-        observesTransactionUpdates: Bool = true
+        observesTransactionUpdates: Bool = true,
+        periodEndCheckLimit: Duration = .seconds(10)
     ) {
         self.now = now
+        self.periodEndCheckLimit = periodEndCheckLimit
         self.loadEntitlements = loadEntitlements ?? { await Self.currentEntitlements() }
         self.restorePurchases = restorePurchases ?? { try await AppStore.sync() }
         self.observesTransactionUpdates = observesTransactionUpdates
@@ -103,6 +110,7 @@ final class ProEntitlementStore {
         isObservingTransactions = false
         expirationTask?.cancel()
         expirationTask = nil
+        periodEndCheck = nil
         refreshGeneration += 1
         hasStarted = false
     }
@@ -294,17 +302,41 @@ final class ProEntitlementStore {
             return ProEntitlementDecision.accessEndDate(transaction)
         }).min() else {
             expirationTask = nil
+            periodEndCheck = nil
             return
         }
+        periodEndCheck = expiration
         let delay = max(0, expiration.timeIntervalSince(currentDate))
         expirationTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard let self, !Task.isCancelled else { return }
-            // Re-read first: a subscription entering billing grace must not
-            // briefly wake observers as expired before its grace date is known.
-            await self.refreshEntitlements()
-            self.entitlementRevision += 1
+            await self.checkPeriodEnd(expiration)
         }
+    }
+
+    private func decisionDate() -> Date {
+        let date = now()
+        guard let periodEnd = periodEndCheck, date >= periodEnd else { return date }
+        return periodEnd.addingTimeInterval(-0.001)
+    }
+
+    /// Re-read before waking observers, so billing grace is known first. A
+    /// stalled read stops holding the subscription after `periodEndCheckLimit`.
+    private func checkPeriodEnd(_ periodEnd: Date) async {
+        let finished = PeriodEndCheckCompletion()
+        await withCheckedContinuation { continuation in
+            finished.continuation = continuation
+            Task { @MainActor [weak self] in
+                await self?.refreshEntitlements()
+                finished.resume()
+            }
+            Task { @MainActor [limit = self.periodEndCheckLimit] in
+                try? await Task.sleep(for: limit)
+                finished.resume()
+            }
+        }
+        if periodEndCheck == periodEnd { periodEndCheck = nil }
+        entitlementRevision += 1
     }
 
 
@@ -474,5 +506,15 @@ private final class TransactionUpdateCenter {
         for store in stores where store.isObservingTransactions {
             await store.refreshEntitlements()
         }
+    }
+}
+
+@MainActor
+private final class PeriodEndCheckCompletion {
+    var continuation: CheckedContinuation<Void, Never>?
+
+    func resume() {
+        continuation?.resume()
+        continuation = nil
     }
 }
