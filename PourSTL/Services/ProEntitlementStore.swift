@@ -287,7 +287,9 @@ final class ProEntitlementStore {
         entitlementSnapshots.append(transaction)
         hasResolvedEntitlements = true
         resolvePendingPurchase()
-        scheduleExpiration()
+        // An update carries no renewal status, so it can't end a period-end
+        // check; the refresh that follows it reschedules when it commits.
+        if periodEndCompletion == nil { scheduleExpiration() }
     }
 
     private func resolvePendingPurchase() {
@@ -352,12 +354,11 @@ final class ProEntitlementStore {
                 finished.resume()
             }
         }
-        // After a commit, scheduleExpiration already set the next hold.
-        let ownsHold = periodEndCompletion === finished
-        if ownsHold { periodEndCompletion = nil }
-        if ownsHold, periodEndCheck == periodEnd {
-            periodEndCheck = nil
-            periodEndTimerDue = nil
+        // After a commit, scheduleExpiration already set the next hold. After a
+        // timeout, schedule from what is known, including any update applied.
+        if periodEndCompletion === finished {
+            periodEndCompletion = nil
+            scheduleExpiration()
         }
         entitlementRevision += 1
     }

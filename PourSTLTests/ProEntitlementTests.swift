@@ -1294,6 +1294,48 @@ final class ProPurchaseStateTests: XCTestCase {
         XCTAssertTrue(store.isPro)
     }
 
+    /// A transaction update has no renewal status, so one arriving during the
+    /// period-end re-check must not end the hold before grace is read.
+    @MainActor
+    func testTransactionUpdateDuringPeriodEndCheckKeepsHoldingPro() async throws {
+        var currentDate = date
+        var renewing = transaction()
+        renewing.expirationDate = date.addingTimeInterval(0.05)
+        var inGrace = renewing
+        inGrace.gracePeriodExpirationDate = date.addingTimeInterval(3_600)
+        let periodEndRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        let laterRead = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        var reads = 0
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: {
+                reads += 1
+                return await (reads == 1 ? periodEndRead : laterRead).run()
+            },
+            restorePurchases: {},
+            observesTransactionUpdates: false
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(renewing)
+        let recorder = ProStatusRecorder(store)
+        currentDate = date.addingTimeInterval(1)
+
+        try await periodEndRead.waitUntilStarted()
+        // As the update handler does: apply the update, then refresh.
+        store.applyVerifiedTransaction(renewing)
+        XCTAssertTrue(store.isPro, "An update without renewal status ended the period-end hold.")
+        let later = Task { @MainActor in await store.refreshEntitlements() }
+        try await laterRead.waitUntilStarted()
+        periodEndRead.resume(returning: [renewing])
+        XCTAssertTrue(store.isPro)
+        laterRead.resume(returning: [inGrace])
+        await later.value
+        currentDate = date.addingTimeInterval(1_800)
+
+        XCTAssertFalse(recorder.values.contains(false), "Observed Pro states: \(recorder.values)")
+        XCTAssertTrue(store.isPro)
+    }
+
     @MainActor
     private func waitForObservers(
         _ recorder: ProStatusRecorder,
