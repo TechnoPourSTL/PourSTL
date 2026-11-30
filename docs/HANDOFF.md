@@ -48,8 +48,8 @@ The fix is test-only: the local fixture allows up to 10 minutes for its first
 entitlement sync, bounds later waits, and clears transactions again if StoreKit reports a
 subscription after cleanup. A timeout fails the test; it is not treated as an
 empty entitlement result. These checks do not replace purchase, restore,
-expiration and billing grace period testing with the configured products in
-Apple's sandbox.
+expiration and (when Billing Grace Period is on in App Store Connect) billing
+grace testing with the configured products in Apple's sandbox.
 
 [#56](https://github.com/aturnbough93-hue/PourSTL/pull/56) added
 [Release checks](../.github/workflows/release-checks.yml), which reruns Quality
