@@ -41,7 +41,7 @@ source review or a historical simulator run.
 - [ ] What can I make matches correctly (normalized ingredients)
 - [ ] Free scaling (1–24) + oz/ml conversion accurate
 - [ ] Verified Pro access unlocks batches up to 200, ingredient costing and CSV prep sheets; Free opens the upgrade sheet instead
-- [ ] With configured products in Apple’s sandbox, verify purchase, restore and expiration, and, if Billing Grace Period is on in App Store Connect, that Pro stays active until grace ends; Free tools remain usable
+- [ ] With configured products in Apple’s sandbox, verify purchase, restore and expiration, and, if Billing Grace Period is on in App Store Connect, that Pro stays active until grace ends and then locks; Free tools remain usable
 - [ ] Timer haptics + Reduce Motion
 - [ ] Shopping list add/delete/clear
 - [ ] Custom recipe save/edit
