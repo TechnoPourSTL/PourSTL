@@ -623,7 +623,23 @@ final class ProEntitlementStoreTests: XCTestCase {
             session.billingGracePeriodIsEnabled = false
         }
 
-        _ = try await session.buyProduct(identifier: ProProductID.monthly)
+        let limit = StoreKitEntitlementReader.defaultTimeoutSeconds
+        let purchase: Result<Void, Error>? = await raceAgainstDeadline(
+            nanoseconds: UInt64(limit) * 1_000_000_000
+        ) { [session = self.session!] in
+            do {
+                _ = try await session.buyProduct(identifier: ProProductID.monthly)
+                return .success(())
+            } catch {
+                return .failure(error)
+            }
+        }
+        guard let purchase else {
+            Self.storeKitStalled = true
+            XCTFail("SKTestSession.buyProduct did not finish within \(limit) seconds.")
+            return
+        }
+        try purchase.get()
         let unlocked = try await waitUntil { [store = self.store!] in
             await store.refreshEntitlements()
             return store.isPro
@@ -657,11 +673,14 @@ final class ProEntitlementStoreTests: XCTestCase {
             XCTFail("The StoreKit test session did not reach an in-grace status with a past expiration and a future verified grace deadline. Last status: \(observed)")
             return
         }
-        try await bounded("ProEntitlementStore.refreshEntitlements()") { [store = self.store!] in
-            await store.refreshEntitlements()
+        // A fresh store has no period-end hold, so only verified grace can grant Pro.
+        let relaunched = ProEntitlementStore(restorePurchases: {}, observesTransactionUpdates: false)
+        defer { relaunched.stop() }
+        try await bounded("ProEntitlementStore.refreshEntitlements()") { [relaunched] in
+            await relaunched.refreshEntitlements()
         }
-        XCTAssertTrue(store.isPro, "A verified billing grace period must keep PourSTL Pro. \(observed)")
-        XCTAssertEqual(store.activeProductIDs, [ProProductID.monthly])
+        XCTAssertTrue(relaunched.isPro, "A verified billing grace period must keep PourSTL Pro. \(observed)")
+        XCTAssertEqual(relaunched.activeProductIDs, [ProProductID.monthly])
     }
 
     func testRestoreFindsExternalPurchase() async throws {
