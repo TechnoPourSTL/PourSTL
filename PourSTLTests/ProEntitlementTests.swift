@@ -1,3 +1,4 @@
+import Observation
 import StoreKit
 import StoreKitTest
 import XCTest
@@ -653,7 +654,8 @@ final class ProEntitlementStoreTests: XCTestCase {
         }
         print("StoreKit billing grace simulation: \(observed)")
         guard reachedGrace else {
-            throw XCTSkip("The StoreKit test session did not reach an in-grace status with a past expiration and a future verified grace deadline. Last status: \(observed)")
+            XCTFail("The StoreKit test session did not reach an in-grace status with a past expiration and a future verified grace deadline. Last status: \(observed)")
+            return
         }
         await store.refreshEntitlements()
         XCTAssertTrue(store.isPro, "A verified billing grace period must keep PourSTL Pro. \(observed)")
@@ -1089,6 +1091,41 @@ final class ProPurchaseStateTests: XCTestCase {
         XCTAssertEqual(store.purchaseStatus, .cancelled)
     }
 
+    /// When the period ends while the app is open, observers must not see an
+    /// expired subscription before the refresh has read its billing grace.
+    @MainActor
+    func testGraceUserIsNeverShownExpiredAtPeriodEnd() async throws {
+        var currentDate = date
+        var renewing = transaction()
+        renewing.expirationDate = date.addingTimeInterval(0.05)
+        var inGrace = renewing
+        inGrace.gracePeriodExpirationDate = date.addingTimeInterval(3_600)
+        let history = ProSuspendedOperation<[ProTransactionSnapshot]>()
+        let store = ProEntitlementStore(
+            now: { currentDate },
+            loadEntitlements: { await history.run() },
+            restorePurchases: {},
+            observesTransactionUpdates: false
+        )
+        defer { store.stop() }
+        store.applyVerifiedTransaction(renewing)
+        XCTAssertTrue(store.isPro)
+        let recorder = ProStatusRecorder(store)
+        currentDate = date.addingTimeInterval(1)
+
+        await history.waitUntilStarted()
+        XCTAssertEqual(recorder.values, [], "Observers woke before the grace period was read.")
+        history.resume(returning: [inGrace])
+        let deadline = ContinuousClock.now + .seconds(2)
+        while recorder.values.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        XCTAssertFalse(recorder.values.isEmpty)
+        XCTAssertFalse(recorder.values.contains(false), "Observed Pro states: \(recorder.values)")
+        XCTAssertTrue(store.isPro)
+    }
+
     private func makeStore() -> ProEntitlementStore {
         ProEntitlementStore(now: { self.date }, loadEntitlements: { [] }, restorePurchases: {})
     }
@@ -1104,6 +1141,29 @@ final class ProPurchaseStateTests: XCTestCase {
     }
 
     private enum TestFailure: Error { case offline }
+}
+
+/// Records the Pro state each time the store wakes its observers.
+@MainActor
+private final class ProStatusRecorder {
+    private(set) var values: [Bool] = []
+    private let store: ProEntitlementStore
+
+    init(_ store: ProEntitlementStore) {
+        self.store = store
+        track()
+    }
+
+    private func track() {
+        withObservationTracking { _ = store.isPro } onChange: { [weak self] in
+            Task { @MainActor in self?.record() }
+        }
+    }
+
+    private func record() {
+        values.append(store.isPro)
+        track()
+    }
 }
 
 /// A handshake makes interleaving tests deterministic without sleeps or yields.
