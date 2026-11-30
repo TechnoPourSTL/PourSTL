@@ -877,14 +877,14 @@ final class ProPurchaseStateTests: XCTestCase {
         XCTAssertEqual(store.purchaseStatus, .succeeded)
     }
 
-    func testLateRefreshCannotEraseVerifiedPurchase() async {
+    func testLateRefreshCannotEraseVerifiedPurchase() async throws {
         let history = ProSuspendedOperation<[ProTransactionSnapshot]>()
         let store = ProEntitlementStore(now: { self.date }, loadEntitlements: {
             await history.run()
         })
         defer { store.stop() }
         let refresh = Task { await store.refreshEntitlements() }
-        await history.waitUntilStarted()
+        try await history.waitUntilStarted()
         await store.performPurchase { .verified(self.transaction()) }
         history.resume(returning: [])
         await refresh.value
@@ -952,10 +952,10 @@ final class ProPurchaseStateTests: XCTestCase {
         store.applyVerifiedTransaction(renewing)
         let recorder = ProStatusRecorder(store)
         currentDate = date.addingTimeInterval(1)
-        await firstRead.waitUntilStarted()
+        try await firstRead.waitUntilStarted()
         currentDate = date
         firstRead.resume(returning: [renewing])
-        await rearmedRead.waitUntilStarted()
+        try await rearmedRead.waitUntilStarted()
         currentDate = date.addingTimeInterval(1)
         XCTAssertTrue(store.isPro, "The re-armed check lost its hold.")
         rearmedRead.resume(returning: [inGrace])
@@ -989,9 +989,9 @@ final class ProPurchaseStateTests: XCTestCase {
         store.applyVerifiedTransaction(renewing)
         let recorder = ProStatusRecorder(store)
         currentDate = date.addingTimeInterval(1)
-        await periodEndRead.waitUntilStarted()
+        try await periodEndRead.waitUntilStarted()
         let later = Task { await store.refreshEntitlements() }
-        await laterRead.waitUntilStarted()
+        try await laterRead.waitUntilStarted()
         periodEndRead.resume(returning: [])
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(recorder.values, [], "The hold ended before the newer read committed.")
@@ -1058,7 +1058,7 @@ final class ProPurchaseStateTests: XCTestCase {
         store.applyVerifiedTransaction(expiring)
         let recorder = ProStatusRecorder(store)
         currentDate = date.addingTimeInterval(1)
-        await history.waitUntilStarted()
+        try await history.waitUntilStarted()
         XCTAssertTrue(store.isPro, "Pro is held while the period end is re-checked.")
         try await waitForObservers(recorder) { $0.contains(false) }
         XCTAssertFalse(store.isPro)
@@ -1231,7 +1231,7 @@ final class ProPurchaseStateTests: XCTestCase {
         XCTAssertFalse(store.isPro)
     }
 
-    func testOverlappingPurchaseAndRestoreDoNotStart() async {
+    func testOverlappingPurchaseAndRestoreDoNotStart() async throws {
         let result = ProSuspendedOperation<ProPurchaseOutcome>()
         var restores = 0
         var extraPurchases = 0
@@ -1243,7 +1243,7 @@ final class ProPurchaseStateTests: XCTestCase {
         let purchase = Task {
             await store.performPurchase { await result.run() }
         }
-        await result.waitUntilStarted()
+        try await result.waitUntilStarted()
         XCTAssertEqual(store.purchaseStatus, .inProgress)
         store.resetTransientStatus()
         await store.restore()
@@ -1281,7 +1281,7 @@ final class ProPurchaseStateTests: XCTestCase {
         let recorder = ProStatusRecorder(store)
         currentDate = date.addingTimeInterval(1)
 
-        await history.waitUntilStarted()
+        try await history.waitUntilStarted()
         XCTAssertEqual(recorder.values, [], "Observers woke before the grace period was read.")
         XCTAssertTrue(store.isPro, "A screen redrawn during the re-check must still see Pro.")
         history.resume(returning: [inGrace])
@@ -1359,22 +1359,20 @@ private final class ProSuspendedOperation<Value> {
         }
     }
 
-    /// Fails the test instead of hanging if the operation never starts.
-    func waitUntilStarted(
-        within limit: Duration = .seconds(10),
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) async {
+    /// Throws instead of hanging if the operation never starts, so the test stops.
+    func waitUntilStarted(within limit: Duration = .seconds(10)) async throws {
         guard !hasStarted else { return }
         let deadline = Task { @MainActor [weak self] in
             try? await Task.sleep(for: limit)
             guard let self, !self.hasStarted, let waiter = self.started else { return }
             self.started = nil
-            XCTFail("The suspended operation did not start within \(limit).", file: file, line: line)
             waiter.resume()
         }
         await withCheckedContinuation { started = $0 }
         deadline.cancel()
+        guard hasStarted else {
+            throw StoreKitFixtureFailure("The suspended operation did not start within \(limit).")
+        }
     }
 
     func resume(returning value: Value) {
