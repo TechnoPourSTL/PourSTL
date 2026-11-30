@@ -657,7 +657,9 @@ final class ProEntitlementStoreTests: XCTestCase {
             XCTFail("The StoreKit test session did not reach an in-grace status with a past expiration and a future verified grace deadline. Last status: \(observed)")
             return
         }
-        await store.refreshEntitlements()
+        try await bounded("ProEntitlementStore.refreshEntitlements()") { [store = self.store!] in
+            await store.refreshEntitlements()
+        }
         XCTAssertTrue(store.isPro, "A verified billing grace period must keep PourSTL Pro. \(observed)")
         XCTAssertEqual(store.activeProductIDs, [ProProductID.monthly])
     }
