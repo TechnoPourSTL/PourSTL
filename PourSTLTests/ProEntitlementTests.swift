@@ -1359,9 +1359,22 @@ private final class ProSuspendedOperation<Value> {
         }
     }
 
-    func waitUntilStarted() async {
+    /// Fails the test instead of hanging if the operation never starts.
+    func waitUntilStarted(
+        within limit: Duration = .seconds(10),
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
         guard !hasStarted else { return }
+        let deadline = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: limit)
+            guard let self, !self.hasStarted, let waiter = self.started else { return }
+            self.started = nil
+            XCTFail("The suspended operation did not start within \(limit).", file: file, line: line)
+            waiter.resume()
+        }
         await withCheckedContinuation { started = $0 }
+        deadline.cancel()
     }
 
     func resume(returning value: Value) {
