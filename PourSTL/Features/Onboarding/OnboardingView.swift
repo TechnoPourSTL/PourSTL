@@ -1,12 +1,14 @@
 import SwiftUI
 import SwiftData
 
-/// Short, skippable first-run flow: welcome → preferred units → starter bar → done.
+/// Skippable first-run setup with an optional starter bar for signed-in users.
 struct OnboardingView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(\.modelContext) private var modelContext
     @Query private var inventory: [InventoryItem]
+    @Environment(\.personalBarAccess) private var access
     @State private var page = 0
+    private var lastPage: Int { access.canSave ? 2 : 1 }
     @State private var starterBarAdded = false
     @State private var showSaveError = false
 
@@ -42,7 +44,7 @@ struct OnboardingView: View {
                             .font(.pourTitle)
                             .foregroundStyle(PourColor.textPrimary)
                             .accessibilityAddTraits(.isHeader)
-                        Text("A calm, precise bartender's assistant. Recipes, inventory, scaling and shopping — fully offline.")
+                        Text("Browse cocktail recipes and scale drinks. Create an account to save your recipes, inventory, favorites, and shopping list.")
                             .font(.body)
                             .foregroundStyle(PourColor.textSecondary)
                             .multilineTextAlignment(.center)
@@ -102,8 +104,8 @@ struct OnboardingView: View {
                         .accessibilityLabel("Skip")
                         .accessibilityAddTraits(.isButton)
                     Spacer()
-                    Button(page < 2 ? "Next" : "Get started") {
-                        if page < 2 { page += 1 } else { finish() }
+                    Button(page < lastPage ? "Next" : "Get started") {
+                        if page < lastPage { page += 1 } else { finish() }
                         Haptics.selection()
                     }
                     .font(.body.weight(.semibold))
@@ -111,7 +113,7 @@ struct OnboardingView: View {
                     .frame(minHeight: 52)
                     .padding(.horizontal, 28)
                     .background(PourColor.accentFill, in: RoundedRectangle(cornerRadius: 14))
-                    .accessibilityLabel(page < 2 ? "Next" : "Get started")
+                    .accessibilityLabel(page < lastPage ? "Next" : "Get started")
                     .accessibilityAddTraits(.isButton)
                 }
             }

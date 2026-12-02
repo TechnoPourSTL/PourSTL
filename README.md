@@ -22,6 +22,11 @@ bash scripts/test_ios.sh
 
 Then choose a simulator/device in Xcode and press ⌘R.
 
+The iPhone recipe catalog runs without backend configuration. To test account
+creation and sync, configure a Supabase project and provide the native app's
+public client settings. Follow [Supabase setup](supabase/README.md) and the
+[TestFlight guide](docs/TESTFLIGHT.md) for the release configuration.
+
 The dependency-free website and browser app run on Linux or macOS with
 `python3 -m http.server 8080 --directory website`. They are separate from the
 native app. VS Code includes a local website-server launch configuration.
@@ -66,17 +71,22 @@ It reruns both workflows and checks the release build number; see the
 baseline rules. See [the personal testing guide](docs/PERSONAL_TESTING.md) for
 installation and manual checks. These unsigned builds require a Mac with Xcode;
 physical iPhone installation and TestFlight need Apple provisioning/signing.
+The [accounts and sync checklist](BETA_CHECKLIST.md#accounts-and-sync) covers
+native sign-in on a signed device, email verification and recovery, an upgrade
+from a beta with local data, two-iPhone sync, account isolation, and deletion.
 
 ## Feature status
 
 ### iPhone: Free
 
-- SwiftData persistence (recipes, ingredient lines, inventory, shopping list, venues, favorites)
+- Browse, search, and scale the bundled recipe catalog as a guest.
+- Create a PourSTL account with Sign in with Apple or verified email. Email accounts support password recovery. Settings includes sign-out and account deletion.
+- Sync My Bar inventory, custom recipes, favorites, and shopping lists between iPhones signed into the same account. Existing beta users can import the supported data they saved on their device. SwiftData stores local records, including venue entries.
 - ~30 seeded classic cocktails with measures in oz, dashes, parts, barspoons, countables
 - Home: real-time recipe search across name/ingredient/tag, filter chips, "What can I make" module driven by inventory, drink-card grid, pull-to-refresh
 - Recipe detail: right-aligned monospaced measures, sticky action bar (favorite / scale / timer / share), scaling up to 24 servings, oz ⇄ ml conversion incl. dashes and barspoons, per-recipe unit toggle, one-tap "add missing to shopping list". Unstocked required ingredients are marked **Missing**; optional ingredients show **Optional** or **Optional · not stocked**.
 - My Bar: categorized inventory, in/out-of-stock toggles, low-stock flag, search, quick-add missing recipe ingredients, barcode scan with confirm-before-add. Categories appear in section headings, not on each row; an ingredient shows a matching alias when it differs from its normalized name (for example, London Dry Gin shows `gin`).
-- Barcode scan stays on device: camera when the device allows it, a small offline bottle catalog, manual code entry when the camera is missing or denied, and the existing add-item sheet plus ingredient normalization when a code is unknown
+- Camera frames and barcode recognition stay on the device, with manual entry when camera access is denied or unavailable. Saved product barcodes sync with the account’s inventory.
 - Shopping list with purchased tracking
 - Local venues: create a venue, check in/out, and persist the selected workplace
 - Custom recipe editor with glass-type picker mapped to SF Symbols
@@ -84,18 +94,18 @@ physical iPhone installation and TestFlight need Apple provisioning/signing.
 - Settings: manual dark/light/system appearance (persisted), preferred measurement unit (oz/ml) applied app-wide
 - Settings → Support offers three browser links: [Get support](https://pourstl.com/support), [Privacy policy](https://pourstl.com/privacy), and [PourSTL website](https://pourstl.com). The store-recovery screen’s **Get help** opens the same support page.
 - Ingredient normalization: local alias map ("London Dry Gin", "Beefeater" → gin) powering matching, "What can I make", and search
-- Empty / error states throughout; local recipe and bar tools work offline
+- The bundled recipe catalog and on-device timer are available without a network. Signing in and sending account changes to another device require a connection.
 - XCTest coverage for unit conversion, ingredient normalization, recipe/data integrity, barcode parsing/catalog/confirm/add/camera availability, assistant responses, and StoreKit entitlement/purchase/restore behavior
 - `pourstl://` deep links (`pourstl://recipe?name=Negroni`, `pourstl://tab/bar`); legacy `pour://` links remain supported
 - Bar Assistant on iPhone: free, on-device rules for supported recipe and inventory questions, scaled measures, and ingredient stand-ins. Questions clear when the sheet closes; the app does not call the Worker. Availability checks ingredient presence, not quantities or dietary suitability.
 
 ### iPhone: Pro
 
-- PourSTL Pro adds recipe costing with reusable package prices, estimated ingredient margins and suggested menu prices, scaling up to 200 servings, and CSV prep sheets with estimated dilution, batch yield, and a separate garnish section. Pro can also track bottle costs, quantities and low-stock alerts, estimate inventory value at cost, and suggest the single bottle that unlocks the most recipes. Price data stays on the device. The StoreKit 2 product IDs are `bar.pourstl.app.pro.monthly` and `bar.pourstl.app.pro.yearly`. The shared scheme uses `PourSTL.storekit` for local testing. Configure the matching products in App Store Connect before selling Pro.
+- PourSTL Pro adds recipe costing with reusable package prices, estimated ingredient margins and suggested menu prices, scaling up to 200 servings, and CSV prep sheets with estimated dilution, batch yield, and a separate garnish section. Pro can also track bottle costs, quantities and low-stock alerts, estimate inventory value at cost, and suggest the single bottle that unlocks the most recipes. The StoreKit 2 product IDs are `bar.pourstl.app.pro.monthly` and `bar.pourstl.app.pro.yearly`. The shared scheme uses `PourSTL.storekit` for local testing. Configure the matching products in App Store Connect before selling Pro.
 
 ### Planned (out of scope for this build)
 
-- CloudKit sync, Sign in with Apple. Charging customers still needs Apple Developer enrollment and App Store Connect products; the local StoreKit configuration does not create those.
+- Account sign-in and sync with PourSTL Web
 - Voice search (Speech framework), agentic commands
 - Live Activities / widgets
 - AI video generation, venue QR onboarding, shift/team workflows
@@ -116,8 +126,9 @@ PourSTL/
   Design/         palette, typography, glass→SF Symbol mapping
   Models/         SwiftData models
   Services/       conversion, normalization, matching, seeding, haptics, settings
-  Features/       Home, Recipes, MyBar, Shopping, Timer, Assistant, Settings, stubs
+  Features/       Account, Home, Recipes, MyBar, Shopping, Timer, Assistant, Settings, stubs
 PourSTLTests/        XCTest unit tests
+supabase/           account backend schema, deletion function, and deployment guide
 website/           static site and PourSTL Web (Cloudflare Pages)
 workers/bar-assistant/  standalone Workers AI endpoint and deployment config
 project.yml       XcodeGen spec (regenerate with `xcodegen` if needed)

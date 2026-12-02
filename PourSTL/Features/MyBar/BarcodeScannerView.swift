@@ -595,7 +595,7 @@ private struct BarcodeConfirmSheet: View {
         if IngredientNormalizer.normalize(name).isEmpty {
             return "Enter the bottle name. PourSTL matches it to a recipe ingredient on this device."
         }
-        return "Maps to “\(IngredientNormalizer.canonicalName(for: name))” for matching. The barcode stays on this device."
+        return "Maps to “\(IngredientNormalizer.canonicalName(for: name))” for matching. The saved product code syncs with your inventory."
     }
 }
 

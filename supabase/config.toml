@@ -1,0 +1,6 @@
+project_id = "pourstl"
+
+[functions.delete-account]
+# The handler always checks the user bearer token against Supabase Auth. This
+# also supports projects using current signing keys and publishable API keys.
+verify_jwt = false

@@ -1,6 +1,6 @@
 # PourSTL Beta / TestFlight Checklist
 
-Follow before an iPhone/TestFlight beta release. Updated 2026-11-12. See
+Follow before an iPhone/TestFlight beta release. See
 REVIEW.md and docs/PERSONAL_TESTING.md for current review evidence, simulator
 artifacts and installation instructions. Mark items only with evidence from the
 specific build being distributed; an unchecked item is not established by a
@@ -37,7 +37,7 @@ source review or a historical simulator run.
 
 ## Functionality
 - [ ] Onboarding seeds classic recipes; new users start with an empty bar (demo stock is a Debug-only QA flag)
-- [ ] Search + filter chips work offline
+- [ ] A guest can browse, search and filter the recipe catalog
 - [ ] What can I make matches correctly (normalized ingredients)
 - [ ] Free scaling (1–24) + oz/ml conversion accurate
 - [ ] Verified Pro access unlocks batches up to 200, ingredient costing and CSV prep sheets; Free opens the upgrade sheet instead
@@ -48,6 +48,16 @@ source review or a historical simulator run.
 - [ ] Deep links `pourstl://` (legacy `pour://` remains supported)
 - [ ] Settings persist (appearance, units)
 - [ ] Settings → Support links open the expected pages in the browser: [Get support](https://pourstl.com/support), [Privacy policy](https://pourstl.com/privacy), and [PourSTL website](https://pourstl.com)
+
+## Accounts and sync
+
+- [ ] On a signed physical iPhone, confirm Sign in with Apple and return sign-in for the same account. Check the cancellation path and the developer capability/profile on the uploaded archive.
+- [ ] Create an email account, confirm it using the email code, sign out, sign back in with email and password, and complete password reset. Test invalid or expired codes and a failed sign-in. Confirm UI state and clear recovery actions.
+- [ ] Verify session restoration after relaunch. Check that an expired session or unavailable backend presents a clear path to recover.
+- [ ] Update an existing TestFlight installation with sample local data. Import to an account once, interrupt and retry the import, and verify the original records remain safe until confirmation. Confirm a second successful import attempt creates no duplicates.
+- [ ] On two physical iPhones, check that inventory, custom recipes, favorites, and shopping-list additions, edits, and removals sync through the same account. Interrupt connectivity during a change, reconnect, and check the end state on both devices.
+- [ ] Sign out, then sign in with a second account on the same phone. Confirm each account sees only its own data, including after relaunch or a pending sync. Use two test identities to verify backend account isolation.
+- [ ] Use a separate test identity to delete an account from Settings. Verify the user is signed out, its synced records are removed, and its prior session is unusable. Verify Sign in with Apple token revocation and the active subscription management message with applicable test accounts.
 
 ## Accessibility (required for App Store)
 - [ ] VoiceOver full navigation, meaningful labels on all controls
@@ -62,17 +72,19 @@ source review or a historical simulator run.
 - [ ] Apple agreements, App ID `bar.pourstl.app`, and the manual App Store Connect app record exist (see docs/TESTFLIGHT.md)
 - [ ] `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY`, and `APPLE_TEAM_ID` are stored as Actions/Devin secrets, never in the repository
 - [ ] Archive + upload performed with the manual **TestFlight upload** workflow or `scripts/testflight_upload.sh`; record build number and commit
-- [ ] Build reaches App Store Connect `VALID` and is assigned to the intended internal group
+- [ ] Build reaches App Store Connect `VALID`. Internal mode assigns it to the intended internal group.
 - [ ] Beta App Description + What to Test filled from `appstore/testflight/`
 - [ ] TestFlight beta feedback email set in App Store Connect (separate from the app’s **Get support** link)
 - [ ] Internal testers are App Store Connect users and members of the selected internal group
-- [ ] External requires first build review
+- [ ] External candidate has a fresh build number and is eligible for its external group, with export compliance complete
+- [ ] External account-enabled build has a working reviewer account, private reviewer contact details and completed review notes
+- [ ] First external build passes TestFlight App Review before testers receive it. Confirm delivery with a selected external tester installing the intended build.
 - [ ] Screenshots match actual UI (no mockups) and are freshly captured from the candidate build
 
 ## Security / Privacy
 - [ ] No API keys or secrets in source
-- [ ] iPhone recipes and inventory stay in SwiftData; the iPhone Bar Assistant does not call the separate Worker
-- [ ] Privacy nutrition labels prepared (no tracking)
+- [ ] Signed-in accounts sync only the approved fields. The iPhone Bar Assistant continues to use its local rules.
+- [ ] Privacy nutrition labels and the live policy match the signed candidate, including authenticated data and the backend’s operational data handling. See [account-enabled privacy release checks](docs/BETA_ACCOUNTS_PRIVACY.md).
 - [ ] Archive includes PrivacyInfo.xcprivacy and its required-reason API declaration
 - [ ] Privacy report reflects the distributed app; the website policy distinguishes local Bar Assistant questions on iPhone and PourSTL Web from traced Worker API turns
 - [ ] Save failures preserve editor input and never show false success

@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
-# Archive PourSTL, upload it to TestFlight, wait for processing, and assign it
-# to an internal beta group. Requires macOS with Xcode and the secrets documented
-# in docs/TESTFLIGHT.md.
+# Archive PourSTL, upload it to TestFlight, and wait for processing.
+# Internal-only uploads are assigned to an internal group.
+# Requires macOS with Xcode and the secrets documented in docs/TESTFLIGHT.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-beta_group="App Store Connect Users"
+distribution=internal
+beta_group=""
 build_number=""
 check_only=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --distribution)
+      distribution="${2:?Missing distribution mode}"
+      shift 2
+      ;;
     --check-only)
       check_only=true
       shift
@@ -28,6 +33,33 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+case "$distribution" in
+  internal)
+    beta_group="${beta_group:-App Store Connect Users}"
+    ;;
+  external)
+    if [[ -n "$beta_group" ]]; then
+      echo "--beta-group is only supported for internal distribution." >&2
+      exit 2
+    fi
+    ;;
+  *)
+    echo "Distribution must be internal or external, got: $distribution" >&2
+    exit 2
+    ;;
+esac
+
+account_url="${POURSTL_SUPABASE_URL:-}"
+account_key="${POURSTL_SUPABASE_PUBLISHABLE_KEY:-}"
+account_build_settings=("POURSTL_SUPABASE_URL=$account_url" "POURSTL_SUPABASE_PUBLISHABLE_KEY=$account_key")
+if [[ -n "$account_url" || -n "$account_key" || "$distribution" == "external" ]]; then
+  if [[ ! "$account_url" =~ ^https://[A-Za-z0-9.-]+/?$ || ! "$account_key" =~ ^sb_publishable_[A-Za-z0-9_-]+$ ]]; then
+    echo "Configure POURSTL_SUPABASE_URL and POURSTL_SUPABASE_PUBLISHABLE_KEY for account-enabled TestFlight builds." >&2
+    exit 1
+  fi
+  account_build_settings+=("POURSTL_ACCOUNT_ENTITLEMENTS=PourSTL/PourSTLAccount.entitlements")
+fi
 
 if [[ -n "$build_number" && ! "$build_number" =~ ^[1-9][0-9]*$ ]]; then
   echo "Build number must be a positive integer, got: $build_number" >&2
@@ -68,27 +100,31 @@ export ASC_REWRITE_KEY=1
 
 # Resolving the number checks the app record and materializes AuthKey. Xcode
 # uses the same key file for signing, provisioning, and the upload export.
-python3 scripts/app_store_connect.py check-app --bundle-id bar.pourstl.app --beta-group "$beta_group"
+check_args=(--bundle-id bar.pourstl.app)
+if [[ "$distribution" == "internal" ]]; then
+  check_args+=(--beta-group "$beta_group")
+fi
+python3 scripts/app_store_connect.py check-app "${check_args[@]}"
 build_number="$(python3 scripts/app_store_connect.py resolve-build-number --bundle-id bar.pourstl.app --build-number "$build_number")"
-echo "Using TestFlight build number $build_number"
+echo "Using TestFlight build number $build_number ($distribution distribution)"
 if [[ "$check_only" == "true" ]]; then
   echo "TestFlight setup check complete. No build was archived or uploaded."
   exit 0
 fi
 
 export_options="$workdir/ExportOptions.plist"
-python3 - "$APPLE_TEAM_ID" "$export_options" <<'PY'
+python3 - "$APPLE_TEAM_ID" "$export_options" "$distribution" <<'PY'
 import plistlib
 import sys
 
-team_id, path = sys.argv[1:]
+team_id, path, distribution = sys.argv[1:]
 plistlib.dump({
     "method": "app-store-connect",
     "destination": "upload",
     "teamID": team_id,
     "signingStyle": "automatic",
     "uploadSymbols": True,
-    "testFlightInternalTestingOnly": True,
+    "testFlightInternalTestingOnly": distribution == "internal",
     "manageAppVersionAndBuildNumber": False,
 }, open(path, "wb"))
 PY
@@ -110,7 +146,8 @@ xcodebuild archive \
   -archivePath "$archive_path" \
   CURRENT_PROJECT_VERSION="$build_number" \
   DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-  CODE_SIGNING_ALLOWED=NO
+  CODE_SIGNING_ALLOWED=NO \
+  "${account_build_settings[@]}"
 
 xcodebuild -exportArchive \
   -archivePath "$archive_path" \
@@ -121,11 +158,18 @@ xcodebuild -exportArchive \
   -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
   -authenticationKeyPath "$key_path"
 
-python3 scripts/app_store_connect.py wait-and-assign \
-  --bundle-id bar.pourstl.app \
-  --build-number "$build_number" \
-  --beta-group "$beta_group" \
-  --internal \
-  --create-group
+if [[ "$distribution" == "internal" ]]; then
+  python3 scripts/app_store_connect.py wait-and-assign \
+    --bundle-id bar.pourstl.app \
+    --build-number "$build_number" \
+    --beta-group "$beta_group" \
+    --internal \
+    --create-group
 
-echo "TestFlight upload complete: build $build_number assigned to $beta_group"
+  echo "TestFlight upload complete: build $build_number assigned to $beta_group"
+else
+  python3 scripts/app_store_connect.py wait-for-build \
+    --bundle-id bar.pourstl.app \
+    --build-number "$build_number"
+  echo "TestFlight upload complete: build $build_number processed. Use App Store Connect to submit for external review."
+fi

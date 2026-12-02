@@ -1,10 +1,11 @@
-Please focus on:
-• first-launch onboarding and the seeded recipe library;
-• browsing, searching, scaling, sharing, and timing recipes;
-• manual inventory entry and camera barcode scanning;
-• shopping-list creation and clearing;
-• Settings appearance/unit persistence and support/privacy links;
-• PourSTL Pro upgrade, purchase/restore behavior, costing, batch scaling, event planning, menu pricing, par levels, and CSV export;
-• offline behavior and recovery after force-quitting/relaunching.
+Try these checks on an iPhone using sample bar data.
 
-Report crashes or incorrect quantities with the recipe, ingredients, device, iOS version, and steps to reproduce.
+• Browse recipes before signing in. Find a Negroni, change the serving count and units, and try the timer and share sheet.
+• Try Sign in with Apple or create an account with email and confirm the signup code. Sign out and back in. If you used email, try the password reset flow.
+• Add a sample bottle and a custom recipe, favorite a classic, and add a shopping item. Try the camera and manual barcode entry. If you have a second iPhone, sign in there with the same account and verify the data follows you. Try a change during a brief network interruption and check the result after reconnecting.
+• If you already have local beta data, try importing it. Check your inventory, recipes, favorites and shopping list for missing or duplicate items after reopening the app.
+• Try larger text, VoiceOver, Reduce Motion, timer haptics, and returning to the app after locking your iPhone. Open the support and privacy links in Settings.
+
+If you were asked to test account deletion or Pro, use a separate test account and follow the pilot instructions. Pro testers can verify sandbox purchase, restore and relaunch before checking recipe costing, batch scaling and CSV export.
+
+Send feedback through TestFlight with your iPhone model, iOS version, app version and build, steps to reproduce, and expected and actual results. Include a screenshot if it helps. Keep passwords, email codes, and private inventory out of feedback.

@@ -7,6 +7,13 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		3A067D3827967CAEA75AA52D /* BarSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F790E5D43CD2560EA20B071 /* BarSyncTests.swift */; };
+		D344220B288FCBB3BA3F6238 /* BarCloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3464E1A4F469CB4477AF14C /* BarCloudSync.swift */; };
+		9D39F98DAFEB755C2EE7C120 /* BarSyncLocalStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 390DDD29D77F57689871FC9A /* BarSyncLocalStore.swift */; };
+		24D317D87445EF8D9CDD2730 /* BarSyncRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF6F50024766430E4DDDC0AC /* BarSyncRecord.swift */; };
+		E91C4A66CE47B4722D45C7F5 /* AccountSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE9833A5F8E1882DE3C4B494 /* AccountSettingsView.swift */; };
+		E3B985166A81723F178ED7B7 /* PourAccountStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5160A861938E9FCC95C0AFF3 /* PourAccountStore.swift */; };
+		828C9E3BA76791A20113E97E /* PersonalBarAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F7B3C10898E684CAC7FB9FD /* PersonalBarAccess.swift */; };
 		B0E8A3C29F674F41A6395A01 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B0E8A3C29F674F41A6395A02 /* Assets.xcassets */; };
 		A0E8A3C29F674F41A6395A01 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A0E8A3C29F674F41A6395A02 /* PrivacyInfo.xcprivacy */; };
 		026B20F0A9904D234BD1B162 /* RecipeDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 459C0A911778E79D3A0281AA /* RecipeDetailView.swift */; };
@@ -67,6 +74,14 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		3F790E5D43CD2560EA20B071 /* BarSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BarSyncTests.swift; sourceTree = "<group>"; };
+		79F6E9F22C02D0651A5DF309 /* PourSTLAccount.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "PourSTLAccount.entitlements"; sourceTree = "<group>"; };
+		B3464E1A4F469CB4477AF14C /* BarCloudSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Account/BarCloudSync.swift"; sourceTree = "<group>"; };
+		390DDD29D77F57689871FC9A /* BarSyncLocalStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Account/BarSyncLocalStore.swift"; sourceTree = "<group>"; };
+		CF6F50024766430E4DDDC0AC /* BarSyncRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Account/BarSyncRecord.swift"; sourceTree = "<group>"; };
+		EE9833A5F8E1882DE3C4B494 /* AccountSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Accounts/AccountSettingsView.swift"; sourceTree = "<group>"; };
+		5160A861938E9FCC95C0AFF3 /* PourAccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PourAccountStore.swift"; sourceTree = "<group>"; };
+		2F7B3C10898E684CAC7FB9FD /* PersonalBarAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PersonalBarAccess.swift"; sourceTree = "<group>"; };
 		B0E8A3C29F674F41A6395A02 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A0E8A3C29F674F41A6395A02 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		068F64BC31785A70C7CF0F9B /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
@@ -123,6 +138,7 @@
 		06027C6624C639BC64F79222 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				2F7B3C10898E684CAC7FB9FD /* PersonalBarAccess.swift */,
 				C939D84FB732FF39D48C1A88 /* ContentView.swift */,
 				C4A11C0101A11C0101A11C01 /* LaunchConfiguration.swift */,
 				6A9F2709D19D14BC242D247F /* PourSTLApp.swift */,
@@ -157,6 +173,7 @@
 		2D43B43B187F87018C8FC7AD /* PourSTL */ = {
 			isa = PBXGroup;
 			children = (
+				79F6E9F22C02D0651A5DF309 /* PourSTLAccount.entitlements */,
 				A0E8A3C29F674F41A6395A02 /* PrivacyInfo.xcprivacy */,
 				B0E8A3C29F674F41A6395A02 /* Assets.xcassets */,
 				06027C6624C639BC64F79222 /* App */,
@@ -217,6 +234,7 @@
 		A18EE7721BFEE2FDDBB0AD3A /* PourSTLTests */ = {
 			isa = PBXGroup;
 			children = (
+				3F790E5D43CD2560EA20B071 /* BarSyncTests.swift */,
 				A3C0DE33A3C0DE33A3C0DE33 /* BarcodeScanningTests.swift */,
 				AA5100000000000000000005 /* BartenderAssistantTests.swift */,
 				C4A11C0103A11C0103A11C03 /* LaunchConfigurationTests.swift */,
@@ -240,6 +258,10 @@
 		C120242DAB9ECA1BFEECD95A /* Features */ = {
 			isa = PBXGroup;
 			children = (
+				B3464E1A4F469CB4477AF14C /* BarCloudSync.swift */,
+				390DDD29D77F57689871FC9A /* BarSyncLocalStore.swift */,
+				CF6F50024766430E4DDDC0AC /* BarSyncRecord.swift */,
+				EE9833A5F8E1882DE3C4B494 /* AccountSettingsView.swift */,
 				AA5100000000000000000007 /* Assistant */,
 				8D3FB6A1E88684F83A5CC839 /* Home */,
 				995C750632BCAE54F5A361BC /* MyBar */,
@@ -273,6 +295,7 @@
 		EAF99237279FC6210D107FA1 /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				5160A861938E9FCC95C0AFF3 /* PourAccountStore.swift */,
 				068F64BC31785A70C7CF0F9B /* AppSettings.swift */,
 				A1C0DE11A1C0DE11A1C0DE11 /* BarcodeCatalog.swift */,
 				4463C986813CFB230D0C59AB /* BarUnits.swift */,
@@ -423,6 +446,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D344220B288FCBB3BA3F6238 /* BarCloudSync.swift in Sources */,
+				9D39F98DAFEB755C2EE7C120 /* BarSyncLocalStore.swift in Sources */,
+				24D317D87445EF8D9CDD2730 /* BarSyncRecord.swift in Sources */,
+				E91C4A66CE47B4722D45C7F5 /* AccountSettingsView.swift in Sources */,
+				E3B985166A81723F178ED7B7 /* PourAccountStore.swift in Sources */,
+				828C9E3BA76791A20113E97E /* PersonalBarAccess.swift in Sources */,
 				994FFE9301D921FA5E469A7E /* AppSettings.swift in Sources */,
 				B1C0DE11A1C0DE11A1C0DE11 /* BarcodeCatalog.swift in Sources */,
 				B2C0DE22A2C0DE22A2C0DE22 /* BarcodeScannerView.swift in Sources */,
@@ -457,6 +486,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				3A067D3827967CAEA75AA52D /* BarSyncTests.swift in Sources */,
 				B3C0DE33A3C0DE33A3C0DE33 /* BarcodeScanningTests.swift in Sources */,
 				AA5100000000000000000006 /* BartenderAssistantTests.swift in Sources */,
 				C4A11C0104A11C0104A11C04 /* LaunchConfigurationTests.swift in Sources */,
@@ -516,6 +546,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_ENTITLEMENTS = "$(POURSTL_ACCOUNT_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
@@ -602,6 +633,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_ENTITLEMENTS = "$(POURSTL_ACCOUNT_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
