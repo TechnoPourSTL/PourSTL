@@ -2,6 +2,7 @@ name: PourSTL
 options:
   bundleIdPrefix: bar.pourstl.app
   createIntermediateGroups: true
+  schemePathPrefix: ../../
 targets:
   PourSTL:
     type: application

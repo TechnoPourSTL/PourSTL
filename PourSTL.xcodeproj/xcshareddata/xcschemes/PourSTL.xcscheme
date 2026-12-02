@@ -68,7 +68,7 @@
       <CommandLineArguments>
       </CommandLineArguments>
       <StoreKitConfigurationFileReference
-         identifier = "../PourSTL.storekit">
+         identifier = "../../PourSTL.storekit">
       </StoreKitConfigurationFileReference>
    </TestAction>
    <LaunchAction
@@ -94,7 +94,7 @@
       <CommandLineArguments>
       </CommandLineArguments>
       <StoreKitConfigurationFileReference
-         identifier = "../PourSTL.storekit">
+         identifier = "../../PourSTL.storekit">
       </StoreKitConfigurationFileReference>
    </LaunchAction>
    <ProfileAction
