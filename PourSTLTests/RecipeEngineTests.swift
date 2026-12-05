@@ -186,6 +186,25 @@ final class RecipeEngineTests: XCTestCase {
         }
     }
 
+    func testEventShoppingUsesCanonicalProductAcrossMissingAliasUnits() throws {
+        let first = recipe(name: "First", lines: [("Ango", 1, "dash", false)])
+        let second = recipe(name: "Second", lines: [("Angostura bitters", 1, "drop", false)])
+        for recipes in [[first, second], [second, first]] {
+            let plan = EventPrepPlan(recipes: recipes, guests: 2, drinksPerGuest: 1, inventory: [])
+            let item = try XCTUnwrap(plan.shopping.first)
+            XCTAssertEqual(plan.shopping.count, 1)
+            XCTAssertEqual(item.name, "Angostura bitters")
+            XCTAssertTrue(plan.csv(unit: .oz).contains(#""Shopping","First","","Angostura bitters","1 dash""#))
+            XCTAssertTrue(plan.csv(unit: .oz).contains(#""Shopping","Second","","Angostura bitters","1 drop""#))
+        }
+    }
+
+    func testEventShoppingFallbackPreservesAliasPunctuation() {
+        let drink = recipe(name: "First", lines: [("Peychaud’s", 1, "dash", false)])
+        let plan = EventPrepPlan(recipes: [drink], guests: 1, drinksPerGuest: 1, inventory: [])
+        XCTAssertEqual(plan.shopping.first?.name, "Peychaud’s")
+    }
+
     func testEventPlanDoesNotMixPartsFromDifferentRecipes() {
         let recipes = ["First", "Second"].map { recipe(name: $0, lines: [("Gin", 1, "part", false)]) }
         let plan = EventPrepPlan(recipes: recipes, guests: 3, drinksPerGuest: 2, inventory: [])
@@ -258,13 +277,67 @@ final class RecipeEngineTests: XCTestCase {
         XCTAssertNil(item.stockedPackageQuantity)
         for par in [3, 4] {
             item.setParLevel(onHand: 0, minimum: par, packageUnit: nil, updateStockStatus: false)
-            XCTAssertTrue(item.isInStock)
+            XCTAssertTrue(item.isAvailable)
+            XCTAssertNil(item.quantity)
             XCTAssertEqual(ReorderPlan(items: [item], prices: [:], currency: "USD").lines.map(\.packages), [par])
         }
         item.setParLevel(onHand: 0, minimum: 4, packageUnit: nil)
         XCTAssertFalse(item.isInStock)
         let drink = recipe(name: "Martini", lines: [("Gin", 1, "oz", false)])
         XCTAssertFalse(RecipeEngine.match(drink, inventory: [item]).canMake)
+    }
+
+    func testParSavePreservesUneditedFractionalThresholdAndCanClearIt() {
+        let item = InventoryItem(name: "Gin")
+        item.lowStockThreshold = 0.5
+
+        let unchanged = ParLevelSavePolicy.minimumEdit("٠٫٥", original: "٠٫٥")
+        XCTAssertTrue(unchanged.isValid)
+        item.setParLevel(onHand: 2, minimum: unchanged.value, packageUnit: "ml")
+        XCTAssertEqual(item.lowStockThreshold, 0.5)
+
+        let clear = ParLevelSavePolicy.minimumEdit("٠", original: "٠٫٥")
+        XCTAssertTrue(clear.isValid)
+        item.setParLevel(onHand: 0, minimum: clear.value, packageUnit: "ml", updateStockStatus: false)
+        XCTAssertNil(item.lowStockThreshold)
+        XCTAssertEqual(item.quantity, 2)
+
+        let localized = ParLevelSavePolicy.minimumEdit("١٢", original: "٠٫٥")
+        XCTAssertTrue(localized.isValid)
+        XCTAssertEqual(localized.value, 12)
+        XCTAssertFalse(ParLevelSavePolicy.minimumEdit("١٫٢", original: "٠٫٥").isValid)
+        XCTAssertFalse(ParLevelSavePolicy.minimumEdit("١٠٠٠", original: "٠٫٥").isValid)
+    }
+
+    func testReorderUsesZeroForUnavailableItemsAndRoundsUpFractionalDeficits() {
+        let unknown = InventoryItem(name: "Gin", isInStock: false)
+        unknown.lowStockThreshold = 3
+        let unavailable = InventoryItem(name: "Campari", isInStock: false)
+        unavailable.quantity = 1.5
+        unavailable.lowStockThreshold = 3
+        let stocked = InventoryItem(name: "Vermouth")
+        stocked.quantity = 1.5
+        stocked.lowStockThreshold = 4
+        let partialPar = InventoryItem(name: "Port")
+        partialPar.quantity = 1.2
+        partialPar.lowStockThreshold = 2.2
+        let items = [unknown, unavailable, stocked, partialPar]
+        let plan = ReorderPlan(items: items, prices: [:], currency: "USD")
+        XCTAssertEqual(plan.lines.map(\.onHand), [0, 0, 1.5, 1.2])
+        XCTAssertEqual(plan.lines.map(\.packages), [3, 3, 3, 1])
+        XCTAssertTrue(plan.csv(currency: "USD").contains(#""Vermouth","1.5","4","3""#))
+    }
+
+    func testZeroQuantityDoesNotCountAsStockUntilRestocked() {
+        let gin = InventoryItem(name: "Gin")
+        gin.quantity = 0
+        let drink = recipe(name: "Martini", lines: [("Gin", 1, "oz", false)])
+        XCTAssertFalse(RecipeEngine.match(drink, inventory: [gin]).canMake)
+        XCTAssertEqual(EventPrepPlan(recipes: [drink], guests: 1, drinksPerGuest: 1, inventory: [gin]).shopping.count, 1)
+        XCTAssertFalse(BarcodeStockSnapshot(item: gin).isInStock)
+        gin.setAvailability(true)
+        XCTAssertNil(gin.quantity)
+        XCTAssertTrue(RecipeEngine.match(drink, inventory: [gin]).canMake)
     }
 
     func testParLevelSaveTreatsClearedPackageCountAsExplicitZero() {
@@ -493,16 +566,56 @@ final class BatchPlannerTests: XCTestCase {
         XCTAssertNil(BatchPlanner.plan(for: garnishOnly, servings: 1))
     }
 
-    func testDisplayMeasureRoundsLikeBarPortions() {
-        let ml = BatchPlanner.displayMeasure(milliliters: 1774.41, unit: .ml)
-        XCTAssertEqual(ml.unit, .milliliter)
-        XCTAssertEqual(ml.amount, 1774, accuracy: 0.0001)
-        let oz = BatchPlanner.displayMeasure(milliliters: 1774.41, unit: .oz)
-        XCTAssertEqual(oz.unit, .ounce)
-        XCTAssertEqual(oz.amount, 60, accuracy: 0.0001)
-        // Quarter-ounce snapping applies to odd amounts.
-        let snapped = BatchPlanner.displayMeasure(milliliters: 106.4646, unit: .oz)
-        XCTAssertEqual(snapped.amount, 3.5, accuracy: 0.0001)
+    func testPerServingMeasureDoesNotRoundUp() throws {
+        let daiquiri = recipe(method: "Shaken", lines: [
+            ("Rum", 2.5, "oz"), ("Lime Juice", 0.75, "oz"), ("Simple Syrup", 0.5, "oz"),
+        ])
+        let plan = try XCTUnwrap(BatchPlanner.plan(for: daiquiri, servings: 100))
+        let locale = Locale(identifier: "en_US_POSIX")
+        XCTAssertEqual(BatchPlanner.pourMeasure(milliliters: plan.perServingMilliliters, unit: .oz, locale: locale), "4.68 oz")
+        XCTAssertEqual(BatchPlanner.pourMeasure(milliliters: 100.19, unit: .ml, locale: locale), "100.1 ml")
+        XCTAssertTrue(BatchPrepSheet.csv(for: daiquiri, servings: 100, unit: .oz).contains(#""Pour per serving","4.68 oz""#))
+    }
+
+    func testMeasuredToppersAndOptionalLiquidsStayOutOfDilution() throws {
+        let french75 = recipe(method: "Shaken", lines: [
+            ("Gin", 1, "oz"), ("Lemon Juice", 0.5, "oz"), ("Simple Syrup", 0.5, "oz"),
+        ])
+        french75.ingredients.append(IngredientLine(name: "Champagne", amount: 2, unit: "oz", note: "to top", position: 3))
+        french75.ingredients.append(IngredientLine(name: "Bitters", amount: 0.25, unit: "oz", isOptional: true, position: 4))
+        let plan = try XCTUnwrap(BatchPlanner.plan(for: french75, servings: 10))
+        XCTAssertEqual(plan.measuredMilliliters, 20 * Measure.millilitersPerOunce, accuracy: 0.0001)
+        XCTAssertEqual(plan.waterMilliliters ?? 0, 5 * Measure.millilitersPerOunce, accuracy: 0.0001)
+        XCTAssertTrue(plan.hasServiceToppers)
+        XCTAssertTrue(plan.hasOptionalIngredients)
+        XCTAssertFalse(plan.excludesNonVolumeLines)
+        let csv = BatchPrepSheet.csv(for: french75, servings: 10, unit: .oz)
+        XCTAssertTrue(csv.contains(#""Champagne","20 oz","No","Add at service · to top""#))
+        XCTAssertTrue(csv.contains(#""Pour per serving","2.5 oz""#))
+    }
+
+    func testOptionalIngredientFollowsRecipeInsteadOfTopperInstructions() throws {
+        let sour = recipe(method: "Shaken", lines: [("Bourbon", 2, "oz")])
+        sour.ingredients.append(IngredientLine(name: "Egg White", amount: 1, unit: "each", isOptional: true, position: 1))
+        let plan = try XCTUnwrap(BatchPlanner.plan(for: sour, servings: 4))
+        XCTAssertTrue(plan.hasOptionalIngredients)
+        XCTAssertFalse(plan.hasServiceToppers)
+        let csv = BatchPrepSheet.csv(for: sour, servings: 4, unit: .oz)
+        XCTAssertTrue(csv.contains(#""Egg White","4","Yes","Follow the recipe if using""#))
+        XCTAssertFalse(csv.contains("Add toppers to each glass"))
+    }
+
+    func testBatchCSVDoesNotDuplicateGarnishAliasesAndKeepsCompoundGuidance() {
+        let manhattan = recipe(method: "Stirred", lines: [("Rye Whiskey", 2, "oz")])
+        manhattan.garnish = "Cocktail cherry"
+        manhattan.ingredients.append(IngredientLine(name: "Maraschino Cherry", amount: 1, unit: "each", isOptional: true, position: 1))
+        let single = BatchPrepSheet.csv(for: manhattan, servings: 2, unit: .oz)
+        XCTAssertTrue(single.contains(#""Maraschino Cherry","2","Yes""#))
+        XCTAssertFalse(single.contains("Cocktail cherry"))
+
+        manhattan.garnish = "Cocktail cherry and orange twist"
+        let compound = BatchPrepSheet.csv(for: manhattan, servings: 2, unit: .oz)
+        XCTAssertTrue(compound.contains(#""Cocktail cherry and orange twist","","Yes","Garnish at service""#))
     }
 }
 
@@ -528,6 +641,9 @@ final class MenuPricingTests: XCTestCase {
         // Anything between steps rounds up, never down.
         XCTAssertEqual(MenuPricing.suggestedMenuPrice(cost: 1.55, targetPercent: 20), Decimal(string: "8"))
         XCTAssertEqual(MenuPricing.suggestedMenuPrice(cost: 0.04, targetPercent: 20), Decimal(string: "0.5"))
+        let justAbove = Decimal(string: "1.600000000001")!
+        XCTAssertEqual(MenuPricing.suggestedMenuPrice(cost: justAbove, targetPercent: 20), Decimal(string: "8.5"))
+        XCTAssertEqual(MenuPricing.suggestedMenuPrice(cost: 2, targetPercent: 100), 2)
         XCTAssertNil(MenuPricing.suggestedMenuPrice(cost: 0, targetPercent: 20))
         XCTAssertNil(MenuPricing.suggestedMenuPrice(cost: 1.5, targetPercent: 0))
     }
@@ -639,6 +755,19 @@ final class ShoppingInsightsTests: XCTestCase {
         XCTAssertEqual(candidates[0].unlockCount, 2)
         XCTAssertEqual(candidates[0].displayName, "Campari")
         XCTAssertEqual(candidates[1].unlockCount, 1)
+    }
+
+    func testRepeatedCanonicalIngredientVotesOnceAndExclusionsApplyBeforeLimit() {
+        let recipes = [
+            recipe(name: "Alpha", lines: [("Campari", 2, "oz", false), ("Campari", 1, "oz", false)]),
+            recipe(name: "Beta", lines: [("Campari", 1, "oz", false)]),
+            recipe(name: "Gamma", lines: [("Sweet Vermouth", 1, "oz", false)]),
+        ]
+        let best = ShoppingInsights.bestNextPurchases(recipes: recipes, inventory: [], limit: 1)
+        XCTAssertEqual(best.map(\.canonicalName), ["campari"])
+        XCTAssertEqual(best.map(\.unlockCount), [2])
+        let next = ShoppingInsights.bestNextPurchases(recipes: recipes, inventory: [], excluding: ["campari"], limit: 1)
+        XCTAssertEqual(next.map(\.canonicalName), ["sweet vermouth"])
     }
 
     func testOptionalIngredientsNeverCount() {

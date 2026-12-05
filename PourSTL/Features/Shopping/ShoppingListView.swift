@@ -12,6 +12,7 @@ struct ShoppingListView: View {
     @State private var showAdd = false
     @State private var showSaveError = false
     @State private var showPro = false
+    @State private var inventoryToEdit: InventoryItem?
     @State private var newItemName = ""
     @State private var recentlyStocked = Set<PersistentIdentifier>()
 
@@ -22,25 +23,25 @@ struct ShoppingListView: View {
     /// anything already waiting on the list.
     private var shoppingCandidates: [UnlockCandidate] {
         let pendingCanonicals = Set(pending.map(\.canonicalName))
-        return ShoppingInsights.bestNextPurchases(recipes: recipes, inventory: inventory)
-            .filter { !pendingCanonicals.contains($0.canonicalName) }
+        return ShoppingInsights.bestNextPurchases(recipes: recipes, inventory: inventory, excluding: pendingCanonicals)
     }
 
     var body: some View {
+        let candidates = shoppingCandidates
+
         NavigationStack {
             Group {
-                if items.isEmpty && shoppingCandidates.isEmpty {
-                    EmptyStateView(
-                        symbol: "cart",
-                        title: "Shopping list is empty",
-                        message: "Missing ingredients land here when you tap “Add missing” on a recipe.",
-                        actionTitle: "Browse drinks"
-                    ) {
-                        router.pendingTab = .home
-                    }
+                if items.isEmpty && candidates.isEmpty {
+                    emptyListMessage
                 } else {
                     List {
-                        shoppingInsightSection
+                        if items.isEmpty {
+                            emptyListMessage
+                                .buttonStyle(.borderless)
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        }
+                        shoppingInsightSection(candidates)
                         if !pending.isEmpty {
                             Section("To buy (\(pending.count))") {
                                 ForEach(pending) { item in
@@ -112,14 +113,28 @@ struct ShoppingListView: View {
                 Text("Check available device storage and try again.")
             }
             .sheet(isPresented: $showPro) { ProUpsellView() }
+            .sheet(item: $inventoryToEdit) { item in
+                InventoryEditSheet(item: item)
+            }
+        }
+    }
+
+    private var emptyListMessage: some View {
+        EmptyStateView(
+            symbol: "cart",
+            title: "Shopping list is empty",
+            message: "Missing ingredients land here when you tap “Add missing” on a recipe.",
+            actionTitle: "Browse drinks"
+        ) {
+            router.pendingTab = .home
         }
     }
 
     /// Pro: the single bottles that complete the most otherwise-blocked drinks.
     /// Free users see a lock row only when such a bottle exists.
     @ViewBuilder
-    private var shoppingInsightSection: some View {
-        if !shoppingCandidates.isEmpty {
+    private func shoppingInsightSection(_ candidates: [UnlockCandidate]) -> some View {
+        if !candidates.isEmpty {
             Section {
                 if ProGate.isLocked(.shoppingInsights, isPro: pro.isPro) {
                     Button {
@@ -133,7 +148,7 @@ struct ShoppingListView: View {
                     .accessibilityAddTraits(.isButton)
                     .listRowBackground(PourColor.card)
                 } else {
-                    ForEach(shoppingCandidates) { candidate in
+                    ForEach(candidates) { candidate in
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(candidate.displayName)
@@ -144,12 +159,16 @@ struct ShoppingListView: View {
                                     .foregroundStyle(PourColor.textSecondary)
                             }
                             Spacer()
-                            Button("Add") { addCandidate(candidate) }
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(PourColor.accent)
-                                .frame(minHeight: 44)
-                                .accessibilityLabel("Add \(candidate.displayName) to shopping list")
-                                .accessibilityAddTraits(.isButton)
+                            Button {
+                                addCandidate(candidate)
+                            } label: {
+                                Text("Add")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(PourColor.accent)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Add \(candidate.displayName) to shopping list")
                         }
                         .frame(minHeight: 52)
                         .buttonStyle(.borderless)
@@ -169,16 +188,16 @@ struct ShoppingListView: View {
     private func addCandidate(_ candidate: UnlockCandidate) {
         guard !pending.contains(where: { $0.canonicalName == candidate.canonicalName }) else { return }
         modelContext.insert(ShoppingListItem(name: candidate.displayName))
-        saveChanges()
-        Haptics.success()
+        if saveChanges() { Haptics.success() }
     }
 
     private func shoppingRow(_ item: ShoppingListItem) -> some View {
         HStack(spacing: 12) {
             Button {
                 item.isPurchased.toggle()
-                saveChanges()
-                item.isPurchased ? Haptics.success() : Haptics.lightTick()
+                if saveChanges() {
+                    item.isPurchased ? Haptics.success() : Haptics.lightTick()
+                }
             } label: {
                 Image(systemName: item.isPurchased ? "checkmark.circle.fill" : "circle")
                     .font(.title2)
@@ -201,17 +220,7 @@ struct ShoppingListView: View {
             }
             Spacer()
             if item.isPurchased {
-                let stocked = inventory.contains { $0.canonicalName == item.canonicalName && $0.isInStock && !$0.isLowStock }
-                let justStocked = recentlyStocked.contains(item.persistentModelID)
-                Button {
-                    stockBar(with: item)
-                } label: {
-                    Label(justStocked ? "Stocked" : (stocked ? "In My Bar" : "Stock bar"), systemImage: stocked || justStocked ? "checkmark" : "shippingbox")
-                        .font(.caption.weight(.semibold))
-                        .frame(minHeight: 44)
-                }
-                .disabled(stocked || justStocked)
-                .accessibilityLabel(justStocked ? "\(item.name), added to My Bar" : (stocked ? "\(item.name), in My Bar" : "Add \(item.name) to My Bar"))
+                purchaseStockAction(item)
             }
         }
         .frame(minHeight: 52)
@@ -227,13 +236,42 @@ struct ShoppingListView: View {
         }
     }
 
+    @ViewBuilder
+    private func purchaseStockAction(_ item: ShoppingListItem) -> some View {
+        let stockedItems = inventory.filter { $0.canonicalName == item.canonicalName && $0.isAvailable && !$0.isLowStock }
+        let justStocked = recentlyStocked.contains(item.persistentModelID)
+        let stocked = !stockedItems.isEmpty
+        if pro.isPro, !justStocked, let lowItem = stockedItems.first,
+           stockedItems.allSatisfy(InventoryOperations.isEffectivelyLow) {
+            Button {
+                inventoryToEdit = lowItem
+            } label: {
+                Label("Update quantity", systemImage: "pencil")
+                    .font(.caption.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(item.name), low in My Bar. Update quantity")
+        } else {
+            Button {
+                stockBar(with: item)
+            } label: {
+                Label(justStocked ? "Stocked" : (stocked ? "In My Bar" : "Stock bar"), systemImage: stocked || justStocked ? "checkmark" : "shippingbox")
+                    .font(.caption.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+            .disabled(stocked || justStocked)
+            .accessibilityLabel(justStocked ? "\(item.name), added to My Bar" : (stocked ? "\(item.name), in My Bar" : "Add \(item.name) to My Bar"))
+        }
+    }
+
     /// Explicitly stocking a purchased item keeps shopping history and inventory
     /// connected without silently changing the user's bar when checking a row.
     private func stockBar(with item: ShoppingListItem) {
         do {
             let currentInventory = try modelContext.fetch(FetchDescriptor<InventoryItem>())
             if let existing = currentInventory.first(where: { $0.canonicalName == item.canonicalName }) {
-                existing.isInStock = true
+                existing.setAvailability(true)
                 existing.isLowStock = false
             } else {
                 modelContext.insert(InventoryItem(name: item.name, category: IngredientNormalizer.category(for: item.name)))
@@ -252,11 +290,15 @@ struct ShoppingListView: View {
         }
     }
 
-    private func saveChanges() {
-        do { try modelContext.save() }
-        catch {
+    @discardableResult
+    private func saveChanges() -> Bool {
+        do {
+            try modelContext.save()
+            return true
+        } catch {
             modelContext.rollback()
             showSaveError = true
+            return false
         }
     }
 }
