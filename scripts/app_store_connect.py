@@ -266,6 +266,11 @@ def main(argv=None) -> int:
     resolve.add_argument("--bundle-id", default=DEFAULT_BUNDLE_ID)
     resolve.add_argument("--build-number")
 
+    wait = subcommands.add_parser("wait-for-build", help="Wait for processing without assigning a group")
+    wait.add_argument("--bundle-id", default=DEFAULT_BUNDLE_ID)
+    wait.add_argument("--build-number", required=True)
+    wait.add_argument("--timeout-minutes", type=int, default=45)
+
     assign = subcommands.add_parser("wait-and-assign", help="Wait for processing and assign a build to a beta group")
     assign.add_argument("--bundle-id", default=DEFAULT_BUNDLE_ID)
     assign.add_argument("--build-number", required=True)
@@ -289,6 +294,11 @@ def main(argv=None) -> int:
                     print(f"Found internal TestFlight group {args.beta_group!r}.")
         elif args.command == "resolve-build-number":
             print(resolve_build_number(client_from_environment(), args.bundle_id, args.build_number))
+        elif args.command == "wait-for-build":
+            client = client_from_environment()
+            app = find_app(client, args.bundle_id)
+            wait_for_build(client, app["id"], args.build_number, args.timeout_minutes)
+            print(f"Build {args.build_number} finished processing.")
         elif args.command == "wait-and-assign":
             wait_and_assign(args)
     except (RuntimeError, ValueError) as error:

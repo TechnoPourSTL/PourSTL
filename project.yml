@@ -12,6 +12,7 @@ targets:
       - path: PourSTL
         excludes:
           - Info.plist
+          - PourSTLAccount.entitlements
       - path: PourSTL.storekit
         buildPhase: resources
     info:
@@ -27,7 +28,9 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
-        NSCameraUsageDescription: PourSTL uses the camera to scan bottle barcodes into My Bar. Codes are matched on this device and are not sent anywhere.
+        NSCameraUsageDescription: PourSTL uses the camera to scan bottle barcodes into My Bar. Camera images stay on this iPhone. Saved product codes sync with your inventory.
+        POURSTL_SUPABASE_URL: $(POURSTL_SUPABASE_URL)
+        POURSTL_SUPABASE_PUBLISHABLE_KEY: $(POURSTL_SUPABASE_PUBLISHABLE_KEY)
         UIRequiresFullScreen: true
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
@@ -53,6 +56,7 @@ targets:
         MARKETING_VERSION: "1.0.0"
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: "$(POURSTL_ACCOUNT_ENTITLEMENTS)"
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
   PourSTLTests:

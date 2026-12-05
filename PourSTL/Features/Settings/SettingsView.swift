@@ -12,6 +12,11 @@ struct SettingsView: View {
     @Environment(ProEntitlementStore.self) private var pro
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(PourAccountStore.self) private var account
+    @Environment(BarCloudSync.self) private var sync
+    @Environment(\.personalBarAccess) private var access
+    @Environment(\.barSyncActions) private var syncActions
+    @State private var confirmLegacyImport = false
     @State private var showVenue = false
     @State private var showAssistant = false
     @State private var showPro = false
@@ -25,6 +30,18 @@ struct SettingsView: View {
     private var proAccessibilityLabel: String {
         guard pro.hasResolvedEntitlements else { return "PourSTL Pro, checking subscription" }
         return pro.isPro ? "PourSTL Pro, active" : "PourSTL Pro upgrade"
+    }
+
+    private var syncIsBusy: Bool { sync.status == .syncing || sync.status == .importing }
+
+    private var syncStatus: String {
+        switch sync.status {
+        case .idle: return "Waiting"
+        case .syncing: return "Syncing"
+        case .synced: return "Up to date"
+        case .failed: return "Couldn’t sync"
+        case .importing: return "Importing"
+        }
     }
 
     private var appVersion: String {
@@ -47,6 +64,24 @@ struct SettingsView: View {
         @Bindable var settings = settings
         NavigationStack {
             Form {
+                Section("Account") {
+                    NavigationLink {
+                        AccountSettingsView(accountStore: account)
+                    } label: {
+                        Label(account.account == nil ? "Create an account or sign in" : "Manage account",
+                              systemImage: "person.crop.circle")
+                    }
+                    if account.account != nil {
+                        LabeledContent("Cloud sync", value: syncStatus)
+                        Button("Sync now") { Task { await syncActions.syncNow() } }
+                            .disabled(syncIsBusy)
+                        if syncActions.hasLegacyData() {
+                            Button("Import data from this iPhone") { confirmLegacyImport = true }
+                                .disabled(syncIsBusy)
+                        }
+                    }
+                }
+
                 Section("Appearance") {
                     AdaptiveSegmentedPicker(
                         title: "Appearance",
@@ -73,13 +108,13 @@ struct SettingsView: View {
                             .foregroundStyle(PourColor.textPrimary)
                     }
                     .accessibilityLabel("Bar Assistant")
-                    .accessibilityHint("Offline recipe helper using recipes and My Bar on this device")
+                    .accessibilityHint("Recipe helper using the recipes and My Bar data available on this iPhone")
                     .accessibilityAddTraits(.isButton)
                 }
 
                 Section("Bar") {
                     Button {
-                        showVenue = true
+                        access.save { showVenue = true }
                     } label: {
                         Label("Venue check-in", systemImage: "mappin.and.ellipse")
                             .foregroundStyle(PourColor.textPrimary)
@@ -131,7 +166,7 @@ struct SettingsView: View {
                         Text(appVersion).foregroundStyle(PourColor.textSecondary)
                     }
                     .accessibilityLabel("Version \(appVersion)")
-                    Text("Your recipes and bar inventory are stored on this device. PourSTL works offline. Sharing a recipe or contacting support sends only what you choose to share.")
+                    Text("Your account syncs custom recipes, My Bar inventory, favorites, and shopping lists. The Bar Assistant runs on this iPhone.")
                         .font(.caption)
                         .foregroundStyle(PourColor.textTertiary)
                 }
@@ -150,6 +185,14 @@ struct SettingsView: View {
             .sheet(isPresented: $showVenue) { VenueSheet() }
             .sheet(isPresented: $showAssistant) { AssistantSheet() }
             .sheet(isPresented: $showPro) { ProUpsellView() }
+            .confirmationDialog("Import saved bar data?", isPresented: $confirmLegacyImport) {
+                Button("Import into this account") {
+                    Task { await syncActions.importLegacy() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Import the recipes, favorites, inventory, and shopping items saved by your previous PourSTL install.")
+            }
             .confirmationDialog("Replay onboarding on next launch?", isPresented: $showResetConfirm) {
                 Button("Replay onboarding") {
                     settings.hasCompletedOnboarding = false

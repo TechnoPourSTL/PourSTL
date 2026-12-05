@@ -5,6 +5,7 @@ struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(AppSettings.self) private var settings
     @Environment(DeepLinkRouter.self) private var router
+    @Environment(\.personalBarAccess) private var access
     @State private var tab: AppTab = .home
     @State private var showSeedError = false
 
@@ -13,15 +14,24 @@ struct ContentView: View {
             HomeView()
                 .tabItem { Label("Home", systemImage: "house") }
                 .tag(AppTab.home)
-            MyBarView()
-                .tabItem { Label("My Bar", systemImage: "square.stack.3d.up") }
-                .tag(AppTab.bar)
-            ShoppingListView()
-                .tabItem { Label("Shopping", systemImage: "cart") }
-                .tag(AppTab.shopping)
-            FavoritesView()
-                .tabItem { Label("Favorites", systemImage: "heart") }
-                .tag(AppTab.favorites)
+            personalTab("My Bar", symbol: "square.stack.3d.up",
+                        message: "Sign in to save your bottles and see what you can make.") {
+                MyBarView()
+            }
+            .tabItem { Label("My Bar", systemImage: "square.stack.3d.up") }
+            .tag(AppTab.bar)
+            personalTab("Shopping", symbol: "cart",
+                        message: "Sign in to save a shopping list across your iPhones.") {
+                ShoppingListView()
+            }
+            .tabItem { Label("Shopping", systemImage: "cart") }
+            .tag(AppTab.shopping)
+            personalTab("Favorites", symbol: "heart",
+                        message: "Sign in to keep your favorite cocktails in one place.") {
+                FavoritesView()
+            }
+            .tabItem { Label("Favorites", systemImage: "heart") }
+            .tag(AppTab.favorites)
         }
         .tint(PourColor.accent)
         .task {
@@ -51,6 +61,13 @@ struct ContentView: View {
             OnboardingView()
                 .interactiveDismissDisabled(false)
         }
+    }
+
+    @ViewBuilder
+    private func personalTab<Content: View>(_ title: String, symbol: String, message: String,
+                                            @ViewBuilder content: () -> Content) -> some View {
+        if access.canSave { content() }
+        else { PersonalBarSignInPrompt(title: title, symbol: symbol, message: message) }
     }
 
     private func seedLibrary() {

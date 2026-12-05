@@ -434,6 +434,7 @@ struct RecipeDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(AppSettings.self) private var settings
     @Environment(ProEntitlementStore.self) private var entitlement
+    @Environment(\.personalBarAccess) private var access
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query private var inventory: [InventoryItem]
@@ -773,7 +774,7 @@ struct RecipeDetailView: View {
             Text("Keep this recipe and save your own version alongside it.")
                 .font(.subheadline)
                 .foregroundStyle(PourColor.textSecondary)
-            Button("Make a variation") { showEdit = true }
+            Button("Make a variation") { access.save { showEdit = true } }
                 .buttonStyle(PourPrimaryButtonStyle())
         }
         .padding(14)
@@ -788,7 +789,7 @@ struct RecipeDetailView: View {
     private var shoppingAction: some View {
         if !match.missing.isEmpty {
             Button {
-                addMissingToShoppingList()
+                access.save { addMissingToShoppingList() }
             } label: {
                 Label(addedToList ? "Added to shopping list" : "Add missing ingredients to shopping list",
                       systemImage: addedToList ? "checkmark.circle.fill" : "cart.badge.plus")
@@ -845,7 +846,7 @@ struct RecipeDetailView: View {
                 label: recipe.isFavorite ? "Unfavorite" : "Favorite",
                 selected: recipe.isFavorite
             ) {
-                toggleFavorite()
+                access.save { toggleFavorite() }
             }
             actionButton("square.resize", label: "Scale") {
                 withAnimation(reduceMotion ? nil : .default) {
@@ -909,8 +910,10 @@ struct RecipeDetailView: View {
         return Button {
             if locked { showPro = true }
             else {
-                openMenuPricing = capability == .menuPricing
-                showServiceTools = true
+                access.save {
+                    openMenuPricing = capability == .menuPricing
+                    showServiceTools = true
+                }
             }
         } label: {
             Label(title, systemImage: locked ? "lock" : symbol)

@@ -8,6 +8,8 @@ struct HomeView: View {
     @Environment(DeepLinkRouter.self) private var router
     @Environment(AppSettings.self) private var settings
     @Environment(ProEntitlementStore.self) private var pro
+    @Environment(\.personalBarAccess) private var access
+    @Environment(\.barSyncActions) private var syncActions
     @State private var showEventPlanner = false
     @State private var showEventUpsell = false
 
@@ -70,8 +72,7 @@ struct HomeView: View {
             }
             .background(PourColor.background)
             .refreshable {
-                // Recipes are local; a refresh still re-runs matching and
-                // gives users the expected pull-to-refresh behavior.
+                if access.canSave { await syncActions.syncNow() }
                 Haptics.selection()
             }
             .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search drinks, ingredients, tags")
@@ -79,7 +80,7 @@ struct HomeView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        showNewRecipe = true
+                        access.save { showNewRecipe = true }
                     } label: {
                         Image(systemName: "plus")
                             .foregroundStyle(PourColor.accent)
@@ -91,7 +92,7 @@ struct HomeView: View {
                     Menu {
                         Button {
                             if ProGate.isLocked(.eventPlanner, isPro: pro.isPro) { showEventUpsell = true }
-                            else { showEventPlanner = true }
+                            else { access.save { showEventPlanner = true } }
                         } label: {
                             Label("Event Planner", systemImage: pro.isPro ? "calendar" : "lock")
                         }

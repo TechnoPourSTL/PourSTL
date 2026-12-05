@@ -1,0 +1,5 @@
+PourSTL is a cocktail recipe and bar-preparation app for iPhone. The recipe catalog is available to guests. Account access is used to save and sync personal bar inventory, custom recipes, favorites, and shopping lists between iPhones.
+
+On first launch, open the recipe catalog and search for Negroni to try recipe scaling, unit conversion, or the timer. To review the account features, open Settings and sign in with the dedicated email and password supplied in the separate sign-in fields. This account is already confirmed and contains sample data. You can add a sample bottle in My Bar, favorite a recipe, create a custom recipe, and add an item to Shopping. To verify sync, use the same credentials on a second iPhone. Settings provides sign-out and account deletion.
+
+My Bar asks for camera access when the barcode scanner opens. Manual entry is available. Bar Assistant answers supported recipe and inventory questions on the device. Optional PourSTL Pro tools are available through StoreKit subscriptions.

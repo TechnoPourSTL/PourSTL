@@ -37,7 +37,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>PourSTL uses the camera to scan bottle barcodes into My Bar. Codes are matched on this device and are not sent anywhere.</string>
+	<string>PourSTL uses the camera to scan bottle barcodes into My Bar. Camera images stay on this iPhone. Saved product codes sync with your inventory.</string>
+	<key>POURSTL_SUPABASE_URL</key>
+	<string>$(POURSTL_SUPABASE_URL)</string>
+	<key>POURSTL_SUPABASE_PUBLISHABLE_KEY</key>
+	<string>$(POURSTL_SUPABASE_PUBLISHABLE_KEY)</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

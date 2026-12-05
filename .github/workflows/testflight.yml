@@ -12,8 +12,16 @@ on:
         description: Integer build number; leave blank to use the latest App Store Connect build + 1
         required: false
         type: string
+      distribution:
+        description: TestFlight distribution mode
+        required: true
+        default: internal
+        type: choice
+        options:
+          - internal
+          - external
       beta_group:
-        description: Internal TestFlight beta group
+        description: TestFlight group for internal distribution
         required: true
         default: App Store Connect Users
         type: string
@@ -44,11 +52,17 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          POURSTL_SUPABASE_URL: ${{ vars.POURSTL_SUPABASE_URL }}
+          POURSTL_SUPABASE_PUBLISHABLE_KEY: ${{ vars.POURSTL_SUPABASE_PUBLISHABLE_KEY }}
           INPUT_CHECK_ONLY: ${{ inputs.check_only }}
           INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          INPUT_DISTRIBUTION: ${{ inputs.distribution }}
           INPUT_BETA_GROUP: ${{ inputs.beta_group }}
         run: |
-          args=(--beta-group "$INPUT_BETA_GROUP")
+          args=(--distribution "$INPUT_DISTRIBUTION")
+          if [[ "$INPUT_DISTRIBUTION" == "internal" ]]; then
+            args+=(--beta-group "$INPUT_BETA_GROUP")
+          fi
           if [[ "$INPUT_CHECK_ONLY" == "true" ]]; then
             args+=(--check-only)
           fi
